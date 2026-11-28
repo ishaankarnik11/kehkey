@@ -1,0 +1,13 @@
+# Direct dependencies. requirements.txt is the pinned, cross-platform lock file.
+# Regenerate from the server folder with:
+#   uv pip compile --universal --python-version 3.11 requirements.in -o requirements.txt
+fastapi==0.165.0
+uvicorn[standard]==0.54.0
+pydantic-settings==2.16.3
+faster-whisper==1.2.1
+ctranslate2==4.9.1
+pysilero-vad==3.4.1
+numpy==2.4.6
+websockets==17.4
+httpx==0.29.0
+pytest==9.2.0

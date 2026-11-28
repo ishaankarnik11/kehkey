@@ -1,0 +1,22 @@
+# Secrets and per-computer settings
+.env
+firmware/include/secrets.h
+
+# Python (a virtual environment cannot be copied between computers)
+.venv/
+__pycache__/
+.pytest_cache/
+
+# PlatformIO
+.pio/
+
+# Audio: your recordings and generated clips
+server/testdata/
+firmware/input.m4a
+firmware/data/
+
+# Editors and operating systems
+.vscode/
+.claude/settings.local.json
+.DS_Store
+Thumbs.db
