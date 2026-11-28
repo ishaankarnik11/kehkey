@@ -136,11 +136,30 @@ for you:
 powershell -ExecutionPolicy Bypass -File C:\kehkey\firmware\tools\write_secrets.ps1
 ```
 
-### Phase 2 behaviour
+### Button behaviour (phase 3)
 
-Press and release **BOOT**: the board uploads `data/sample.mp3` to the server
-and types the transcript, followed by a space. Start the server without
-`--host 127.0.0.1` so the board can reach it.
+Press and release **BOOT** once: the board streams `data/sample.wav` to the
+server at real-time speed and types each phrase, followed by a space, as its
+transcript arrives. Nothing needs to be held; holding to talk comes with the
+microphone in phase 4. A press during a stream is ignored.
+
+Setting `kStreamAudio = false` in `firmware/include/app_config.h` gives the
+phase 2 behaviour instead: upload `data/sample.mp3` in one request.
+
+Start the server without `--host 127.0.0.1` so the board can reach it.
+
+To use another recording, convert it and upload the files again. To preview how
+it will be split into phrases:
+
+```powershell
+cd C:\kehkey\server
+.venv\Scripts\python.exe tools\check_recording.py ..\firmware\input2.m4a
+cd C:\kehkey\firmware
+ffmpeg -y -i input2.m4a -ar 16000 -ac 1 -c:a pcm_s16le data/sample.wav
+pio run -t uploadfs
+```
+
+The board has room for about 25 seconds of WAV audio.
 
 Never hold BOOT while resetting or plugging in: that starts the bootloader.
 

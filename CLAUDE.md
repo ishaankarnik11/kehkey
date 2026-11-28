@@ -185,7 +185,10 @@ What this means for the POC
 
 ## Progress
 
-Current phase: **3, not started**. Phase 0 was confirmed by the owner on
+Current phase: **4, not started**. **Phase 3 is complete**: confirmed on the
+real board by the owner on 2026-11-28 ("Phase 3 OK"). Next: investigate the
+network stalls (see Phase 3 below), then propose the INMP441 wiring before the
+owner connects anything. Phase 0 was confirmed by the owner on
 2026-11-28 ("works"). **Phase 1 is complete**: confirmed on the real board by
 the owner on 2026-11-28 ("works as expected") with the type-on-release build.
 
@@ -247,6 +250,41 @@ sentence by both endpoints and accepted by the owner. File: 1.21 s processing.
 Stream: 0.61 s after release (the phrase had already closed on trailing
 silence).
 
+### Phase 3 (2026-11-28, complete)
+Board test, 9 complete runs: four phrases at about 7.5, 14.9, 17.2 and 21.7 s;
+longest send 8-11 ms; furthest behind 66-71 ms; done 0.7-1.0 s after the audio;
+lowest heap 113,040; typing task had 2,312 bytes of stack unused. No letters
+lost. **A few spaces after a full stop were missing** at the end of a phrase
+(the log shows they were sent; cause unknown). Spaces inside phrases all
+arrived. Changed so the space leads the next phrase, plus one after the last
+phrase. Press-during-stream and server-stopped tests not yet reported.
+Missing spaces in pasted *monitor* text ("thelast") are a copy artifact.
+
+Retest with the spacing change (2026-11-28): **5 of 5 streams typed perfectly**
+including all spaces; presses during a stream were ignored; with the server
+stopped, two presses failed cleanly after 5 s and typed nothing. Lowest heap
+111,172.
+
+**Risk found: network stalls.** In this retest the longest blocked send was
+0.6-4.5 s (furthest behind 1.0-4.5 s), against 8-11 ms in the first session.
+One connect took 1.5 s. Signal was strong (-23 dBm, channel 6). Cause unknown;
+the Phase 2 upload that took 5.2 s may be related. Harmless with a file. For
+the live mic, 4.5 s is about 144 KB of PCM, more than the free heap. The
+WebSocket library gives up on a send after 5 s. Investigate before phase 4.
+(The firmware's "built" time only changes when `main.cpp` is recompiled.)
+- `StreamMode`: press and release starts; `WavFileSource` (a `PcmSource`, so
+  the mic can replace it) releases 64 ms chunks at real-time speed; `SttStream`
+  uses `links2004/WebSockets@2.7.3`; `TypingQueue` types on its own task.
+- `kStreamAudio` in `app_config.h` selects streaming or the Phase 2 upload.
+- RAM 58,988 bytes static, flash 1,250,981 of 3,145,728.
+- `data/sample.wav` is now from `input2.m4a` (20.9 s). Server-side check: four
+  phrases, split at pauses of 1.92, 0.77 and 2.69 s.
+- Check on the board: typed text complete **while Wi-Fi is busy**, the log's
+  "furthest behind" and "longest send" figures, heap.
+- Phase 4 notes: change the trigger to hold-to-talk; a blocking send must not
+  stall the mic (separate capture task and buffer); the mic must start at press
+  while the socket is still connecting.
+
 ### Status
 - [x] Server: health, info, file and streaming endpoints, token, provider
       interface. 43 tests pass, including the real model (synthetic voice).
@@ -260,12 +298,13 @@ silence).
       flash, no PSRAM. The board cannot enter download mode by itself: hold
       BOOT from before starting the upload until "Writing at".
 - [x] GitHub: `origin` is https://github.com/ishaankarnik11/kehkey.git
-      (public). `main` holds the tested checkpoint (Phases 0-2, 2026-11-28).
-      Phase 3 work is on branch `phase-3`. Commit and push only when the owner
-      asks.
+      (public). `main` holds Phases 0-2. Branch `phase-3` holds Phase 3 on top
+      (pushed 2026-11-28, not merged into `main`). Commit, push and merge only
+      when the owner asks.
 - [x] Phase 1 tested on the board.
 - [x] Phase 2 tested on the board.
-- [ ] Phases 3-4.
+- [x] Phase 3 tested on the board.
+- [ ] Phase 4.
 
 ### Choices made
 - `espressif32@6.13.0` (Arduino core 2.0.17, lighter on RAM than 3.x) and

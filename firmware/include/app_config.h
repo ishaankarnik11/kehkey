@@ -1,6 +1,7 @@
 // Product and behaviour settings. Rename the product here and nowhere else.
 #pragma once
 
+#include <stddef.h>
 #include <stdint.h>
 
 #define PRODUCT_NAME "Kehkey"
@@ -24,6 +25,18 @@ constexpr uint32_t kPauseAfterSpaceMs = 50;
 
 // How often free memory is logged while idle.
 constexpr uint32_t kHeapLogIntervalMs = 30000;
+
+// What a button press does: true streams kStreamFilePath (phase 3), false
+// uploads kUploadFilePath in one request (phase 2).
+constexpr bool kStreamAudio = true;
+
+// Phase 3: the recording that is streamed at real-time speed.
+constexpr const char *kStreamFilePath = "/sample.wav";
+constexpr size_t kStreamChunkBytes = 2048;  // 64 ms of audio
+constexpr uint32_t kStreamConnectTimeoutMs = 8000;
+constexpr uint32_t kStreamReplyTimeoutMs = 30000;
+// Phrases that may wait to be typed.
+constexpr size_t kTypingQueueLength = 16;
 
 // Phase 2: the recording in LittleFS that is uploaded on each button release.
 constexpr const char *kUploadFilePath = "/sample.mp3";

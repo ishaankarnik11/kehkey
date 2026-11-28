@@ -3,14 +3,18 @@
 
 #include "app_config.h"
 #include "audio/LittleFsAudioFile.h"
+#include "audio/WavFileSource.h"
 #include "board_pins.h"
 #include "diag/Log.h"
 #include "input/Button.h"
 #include "modes/FileUploadMode.h"
+#include "modes/StreamMode.h"
 #include "net/WifiLink.h"
 #include "output/BleKeyboardOutput.h"
+#include "output/TypingQueue.h"
 #include "secrets_config.h"
 #include "stt/SttClient.h"
+#include "stt/SttStream.h"
 
 namespace {
 
@@ -20,8 +24,18 @@ BleKeyboardOutput keyboard(config::kMinKeyGapMs, config::kMaxKeyGapMs,
 WifiLink wifi(WIFI_SSID, WIFI_PASSWORD, config::kWifiRetryMs);
 SttClient stt(SERVER_URL, SERVER_TOKEN, config::kHttpConnectTimeoutMs,
               config::kHttpReplyTimeoutMs, config::kMaxReplyBytes);
+
+// Streaming (config::kStreamAudio).
+WavFileSource wavSource(config::kStreamFilePath);
+TypingQueue typingQueue(keyboard, config::kTypingQueueLength);
+SttStream sttStream(SERVER_URL, SERVER_TOKEN, config::kStreamConnectTimeoutMs,
+                    config::kStreamReplyTimeoutMs);
+StreamMode streamMode(wifi, sttStream, wavSource, typingQueue, config::kAddTrailingSpace);
+
+// Whole-file upload.
 LittleFsAudioFile recording(config::kUploadFilePath, config::kUploadContentType);
-FileUploadMode mode(wifi, stt, recording, keyboard, config::kAddTrailingSpace);
+FileUploadMode uploadMode(wifi, stt, recording, keyboard, config::kAddTrailingSpace);
+
 uint32_t lastHeapLog = 0;
 
 }  // namespace
@@ -38,7 +52,15 @@ void setup() {
   logHeap("boot");
 
   button.begin();
-  recording.begin();
+  if (config::kStreamAudio) {
+    LOGF("main", "mode: stream a recording");
+    wavSource.begin();
+    if (!typingQueue.begin()) LOGF("main", "ERROR: could not start the typing task");
+    streamMode.begin();
+  } else {
+    LOGF("main", "mode: upload a recording");
+    recording.begin();
+  }
 
   if (keyboard.begin(config::kBleDeviceName, config::kBleManufacturer)) {
     LOGF("ble", "advertising as \"%s\"", config::kBleDeviceName);
@@ -62,7 +84,13 @@ void loop() {
     logHeap("after server check");
   }
 
-  mode.handle(button.poll());
+  const ButtonEvent event = button.poll();
+  if (config::kStreamAudio) {
+    streamMode.handle(event);
+    streamMode.poll();
+  } else {
+    uploadMode.handle(event);
+  }
 
   if (millis() - lastHeapLog >= config::kHeapLogIntervalMs) {
     lastHeapLog = millis();
@@ -70,5 +98,5 @@ void loop() {
          wifi.connected() ? "connected" : "not connected");
     logHeap("idle");
   }
-  delay(5);
+  delay(streamMode.busy() ? 2 : 5);
 }
