@@ -426,11 +426,11 @@ rail, GND to the blue rail; never VIN on the red rail.
       flash, no PSRAM. The board cannot enter download mode by itself: hold
       BOOT from before starting the upload until "Writing at".
 - [x] GitHub: `origin` is https://github.com/ishaankarnik11/kehkey.git
-      (public). `main` holds Phases 0-2. Branch `phase-3` holds Phase 3 on top.
-      Branch `phase-4` holds Phases 4-6 and the cloud providers on top of that
-      (pushed 2026-11-29). Nothing after Phase 2 is merged into `main`. Commit,
-      push and merge only when the owner asks. "Not committed" remarks in the
-      notes below date from before that push.
+      (public). On 2026-11-29 the owner had `phase-4` merged into `main`, so
+      `main` holds Phases 0-6 and the cloud providers. The `phase-3` and
+      `phase-4` branches remain. Start new work on a new branch from `main`.
+      Commit, push and merge only when the owner asks. "Not committed" remarks
+      in the notes below date from before the 2026-11-29 push.
 - [x] Phase 1 tested on the board.
 - [x] Phase 2 tested on the board.
 - [x] Phase 3 tested on the board.
