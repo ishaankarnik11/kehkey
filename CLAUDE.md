@@ -185,10 +185,8 @@ What this means for the POC
 
 ## Progress
 
-Current phase: **waiting for the digital mic (phase 7)**. Phase 5 (external
-button) is complete. Phase 6: the display works; a dictation check with it
-fitted (heap, audio keeping up) has not been recorded. Phase 8 (battery) is
-deferred. Cloud speech-to-text is working with Sarvam (all 2026-11-29; see the
+Current phase: **waiting for the digital mic (phase 7)**. Phases 5 (external
+button) and 6 (display) are complete. Phase 8 (battery) is deferred. Cloud speech-to-text is working with Sarvam (all 2026-11-29; see the
 Phase notes below). **Phase 4 is closed** by the owner (2026-11-29, "there is nothing to do
 in phase 4"), with the limitation that the MAX4466 needs very close speech.
 **Nothing after Phase 3 is committed yet.** **Phase 3 is complete**: confirmed
@@ -469,8 +467,19 @@ rail, GND to the blue rail; never VIN on the red rail.
     the main cause.** Next suspects: mic, wires or the 3V3 jumper disturbed
     while fitting; gain knob moved; wire routing.
   - **Owner stopped MAX4466 troubleshooting** (2026-11-29, it is being
-    replaced). Not checked: dictation with the display fitted (audio keeping
-    up, heap during a stream, screen states); do this in phase 7.
+    replaced).
+  - **Dictation with the display, checked 2026-11-29** (log
+    `device-monitor-261129-060927.log`, 21 recordings, 255 s, longest 33.9 s):
+    none failed, 0 ms audio lost, furthest behind 112-192 ms, longest send
+    48 ms, finished 241-912 ms after release, no typing errors. **Lowest heap
+    38,768, smallest largest-free-block 29,684** (without display: about
+    45,100 and 40,900). Free before each recording 55,140 falling to 54,016,
+    then steady. Level -20 to -25 dB (noisy). 6 of 19 recordings of 2 s or more
+    produced no text (cause not checked). One BLE "Host reset reason=19" at
+    start-up, recovered. Harmless warning: I2C bus started twice. Not tested:
+    server stopped, screen error states. **Phase 6 complete.**
+  - TLS later needs a big free block; about 30 KB is likely too small without
+    shrinking the audio buffer or moving to an ESP32-S3.
 - Phase 8 started by the owner 2026-11-29: battery plus on/off switch. No
   wiring until the power module, battery and switch are identified from photos
   (none received). Intended shape: battery -> charger/protection/5 V output
