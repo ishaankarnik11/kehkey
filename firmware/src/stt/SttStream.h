@@ -37,6 +37,10 @@ class SttStream {
   void close();
 
   State state() const { return state_; }
+  // The computer that answered the last stream, or "".
+  const String &serverName() const { return serverName_; }
+  // True if the last attempt to connect got no answer.
+  bool unreachable() const { return unreachable_; }
 
  private:
   void onEvent(WStype_t type, uint8_t *payload, size_t length);
@@ -52,4 +56,6 @@ class SttStream {
   WebSocketsClient socket_;
   State state_ = State::Idle;
   uint32_t waitingSince_ = 0;
+  String serverName_;
+  bool unreachable_ = false;
 };

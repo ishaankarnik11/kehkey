@@ -16,6 +16,14 @@ constexpr uint16_t kWantedMinInterval = 9;
 constexpr uint16_t kWantedMaxInterval = 12;
 constexpr uint16_t kWantedTimeout = 400;
 
+// The host's name is the "Device Name" of its Generic Access service. A host
+// is busy right after pairing, so wait before asking, and retry a few times.
+constexpr uint16_t kGapService = 0x1800;
+constexpr uint16_t kDeviceName = 0x2A00;
+constexpr uint32_t kNameDelayMs = 2000;
+constexpr uint32_t kNameRetryMs = 5000;
+constexpr uint8_t kNameAttempts = 3;
+
 // Standard keyboard: modifier byte, reserved byte, six key codes, plus LEDs.
 uint8_t kReportMap[] = {
     0x05, 0x01,        // Usage Page (Generic Desktop)
@@ -146,6 +154,44 @@ bool BleKeyboardOutput::type(const char *text) {
   return true;
 }
 
+void BleKeyboardOutput::pollHostName() {
+  if (!connected_ || !encrypted_) {
+    hostName_ = "";
+    return;
+  }
+  const uint32_t pairing = pairings_;
+  if (pairing != namedPairing_) {  // a new connection
+    namedPairing_ = pairing;
+    hostName_ = "";
+    nameTries_ = 0;
+    nameTryAt_ = millis() + kNameDelayMs;
+    return;
+  }
+  if (hostName_.length() > 0 || static_cast<int32_t>(millis() - nameTryAt_) < 0) return;
+  if (server_->getConnectedCount() == 0) return;
+
+  const NimBLEConnInfo info = server_->getPeerInfo(static_cast<uint8_t>(0));
+  NimBLEClient *client = server_->getClient(info);
+  if (client != nullptr) {
+    const NimBLEAttValue value =
+        client->getValue(NimBLEUUID(kGapService), NimBLEUUID(kDeviceName));
+    for (size_t i = 0; i < value.size() && value.data()[i] != 0; ++i) {
+      hostName_ += static_cast<char>(value.data()[i]);
+    }
+  }
+  if (hostName_.length() > 0) {
+    LOGF("ble", "host name: %s", hostName_.c_str());
+    logHeap("host name read");
+    return;
+  }
+  nameTryAt_ = millis() + kNameRetryMs;
+  if (++nameTries_ >= kNameAttempts) {
+    hostName_ = info.getAddress().toString().c_str();
+    hostName_.replace(":", "");  // 12 characters fit the screen
+    LOGF("ble", "the host gave no name, showing its address");
+  }
+}
+
 uint32_t BleKeyboardOutput::keyGapMs() const {
   const uint32_t interval = interval_;
   if (interval == 0) return maxKeyGapMs_;
@@ -197,6 +243,7 @@ void BleKeyboardOutput::onDisconnect(NimBLEServer *, NimBLEConnInfo &, int reaso
 void BleKeyboardOutput::onAuthenticationComplete(NimBLEConnInfo &info) {
   encrypted_ = info.isEncrypted();
   if (encrypted_) {
+    ++pairings_;
     LOGF("ble", "link encrypted, bonded: %s", info.isBonded() ? "yes" : "no");
     server_->updateConnParams(info.getConnHandle(), kWantedMinInterval, kWantedMaxInterval, 0,
                               kWantedTimeout);

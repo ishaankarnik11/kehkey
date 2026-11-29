@@ -3,7 +3,7 @@
 from functools import lru_cache
 from pathlib import Path
 
-from pydantic import Field
+from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 SERVER_DIR = Path(__file__).resolve().parent.parent
@@ -28,7 +28,21 @@ class Settings(BaseSettings):
     host: str = "0.0.0.0"
     port: int = 8000
 
+    # whisper_local, sarvam or elevenlabs.
     stt_provider: str = "whisper_local"
+
+    # Cloud services. Keys stay in server/.env.
+    api_timeout_s: float = Field(default=15.0, gt=0, le=25)
+    sarvam_api_key: SecretStr = SecretStr("")
+    sarvam_base_url: str = "https://api.sarvam.ai"
+    sarvam_model: str = "saaras:v4"
+    sarvam_language: str = "en-IN"
+    # "translit" writes other Indian languages in Latin letters.
+    sarvam_mode: str = "transcribe"
+    elevenlabs_api_key: SecretStr = SecretStr("")
+    elevenlabs_base_url: str = "https://api.elevenlabs.io"
+    elevenlabs_model: str = "scribe_v3"
+    elevenlabs_language: str = "en"
 
     whisper_model: str = "small.en"
     whisper_device: str = "cpu"
@@ -43,6 +57,10 @@ class Settings(BaseSettings):
     vad_min_speech_ms: int = Field(default=160, ge=32)
     vad_pre_roll_ms: int = Field(default=320, ge=0)
     vad_max_segment_ms: int = Field(default=15000, ge=2000, le=29000)
+
+    # For checking a microphone: keep a WAV copy of every stream.
+    save_stream_audio: bool = False
+    stream_audio_dir: Path = SERVER_DIR / "testdata" / "streams"
 
     max_upload_bytes: int = 25 * 1024 * 1024
     max_stream_seconds: int = 600

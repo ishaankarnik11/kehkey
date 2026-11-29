@@ -1,7 +1,8 @@
 """Command line entry point, run from the server folder.
 
-    python -m app          start the server
-    python -m app init     create .env with a random token
+    python -m app                       start the server
+    python -m app --provider sarvam     start it with another speech-to-text
+    python -m app init                  create .env with a random token
 """
 
 import argparse
@@ -14,6 +15,7 @@ import uvicorn
 from .config import PLACEHOLDER_TOKEN, SERVER_DIR, get_settings
 from .machine import format_banner
 from .main import create_app
+from .stt.factory import PROVIDERS
 
 
 def init_env() -> int:
@@ -30,8 +32,10 @@ def init_env() -> int:
     return 0
 
 
-def serve(host: str | None, port: int | None) -> int:
+def serve(host: str | None, port: int | None, provider: str | None) -> int:
     settings = get_settings()
+    if provider:
+        settings = settings.model_copy(update={"stt_provider": provider})
     host = host or settings.host
     port = port or settings.port
     try:
@@ -60,6 +64,7 @@ def main() -> int:
     parser.add_argument("command", nargs="?", choices=["serve", "init"], default="serve")
     parser.add_argument("--host", help="override APP_HOST")
     parser.add_argument("--port", type=int, help="override APP_PORT")
+    parser.add_argument("--provider", choices=sorted(PROVIDERS), help="override APP_STT_PROVIDER")
     args = parser.parse_args()
 
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -68,7 +73,7 @@ def main() -> int:
 
     if args.command == "init":
         return init_env()
-    return serve(args.host, args.port)
+    return serve(args.host, args.port, args.provider)
 
 
 if __name__ == "__main__":

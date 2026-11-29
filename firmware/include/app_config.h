@@ -23,12 +23,30 @@ constexpr uint32_t kMaxKeyGapMs = 20;
 // can drop the keys that follow immediately. 0 turns it off.
 constexpr uint32_t kPauseAfterSpaceMs = 50;
 
+// Status display (SSD1306-compatible OLED). The firmware runs without one.
+constexpr bool kDisplayEnabled = true;
+constexpr bool kDisplayRotate180 = true;  // how the display is mounted
+constexpr uint32_t kDisplayRefreshMs = 250;
+
 // How often free memory is logged while idle.
 constexpr uint32_t kHeapLogIntervalMs = 30000;
 
-// What a button press does: true streams kStreamFilePath (phase 3), false
-// uploads kUploadFilePath in one request (phase 2).
-constexpr bool kStreamAudio = true;
+// What the button does.
+enum class Mode {
+  Microphone,  // phase 4: hold to talk, audio is streamed while held
+  StreamFile,  // phase 3: press and release streams kStreamFilePath
+  UploadFile,  // phase 2: press and release uploads kUploadFilePath
+};
+constexpr Mode kMode = Mode::Microphone;
+
+// Microphone.
+constexpr size_t kMicBufferBytes = 64 * 1024;  // about 2 s, for network stalls
+constexpr float kMicGain = 1.0f;               // prefer the knob on the module
+constexpr uint32_t kMicTailMs = 200;           // recorded after release
+// Removes radio spikes from the analog mic (see audio/SpikeFilter.h). Set the
+// factor to 0 to turn it off, for example with a digital mic.
+constexpr float kMicSpikeFactor = 3.0f;
+constexpr int kMicSpikeFloor = 2500;           // out of 32768
 
 // Phase 3: the recording that is streamed at real-time speed.
 constexpr const char *kStreamFilePath = "/sample.wav";

@@ -13,8 +13,22 @@ def _whisper_local(settings: Settings) -> STTProvider:
     return WhisperLocalProvider(settings)
 
 
+def _sarvam(settings: Settings) -> STTProvider:
+    from .sarvam import SarvamProvider
+
+    return SarvamProvider(settings)
+
+
+def _elevenlabs(settings: Settings) -> STTProvider:
+    from .elevenlabs import ElevenLabsProvider
+
+    return ElevenLabsProvider(settings)
+
+
 PROVIDERS: dict[str, Callable[[Settings], STTProvider]] = {
     "whisper_local": _whisper_local,
+    "sarvam": _sarvam,
+    "elevenlabs": _elevenlabs,
 }
 
 

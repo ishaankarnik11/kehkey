@@ -19,7 +19,10 @@ bool TypingQueue::begin() {
 bool TypingQueue::type(const char *text) {
   if (queue_ == nullptr) return false;
   char *copy = strdup(text);
+  ++pending_;  // first, so the typing task cannot count it down too early
   if (copy != nullptr && xQueueSend(queue_, &copy, 0) == pdTRUE) return true;
+  --pending_;
+  failed_ = true;
   free(copy);
   LOGF("typing", "ERROR: phrase dropped, %s", copy == nullptr ? "out of memory" : "queue full");
   return false;
@@ -31,10 +34,13 @@ void TypingQueue::run(void *self) {
   for (;;) {
     if (xQueueReceive(queue.queue_, &text, portMAX_DELAY) != pdTRUE) continue;
     // The output logs the reason if it cannot type.
-    if (queue.target_.type(text)) {
+    const bool typed = queue.target_.type(text);
+    queue.failed_ = !typed;
+    if (typed) {
       LOGF("typing", "done, unused stack %u bytes",
            static_cast<unsigned>(uxTaskGetStackHighWaterMark(nullptr)));
     }
     free(text);
+    --queue.pending_;
   }
 }

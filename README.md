@@ -99,6 +99,28 @@ cd C:\kehkey\server
 .venv\Scripts\python.exe tools\test_client.py stream ..\firmware\data\sample.wav
 ```
 
+## Wiring
+
+![Current wiring: microphone, display and button](docs/wiring-current.png)
+
+| Part pin | ESP32 |
+| --- | --- |
+| Mic (MAX4466) OUT | GPIO34 |
+| Mic VCC | 3V3 |
+| Mic GND | GND |
+| OLED SDA | GPIO32 |
+| OLED SCL | GPIO13 |
+| OLED VCC | 3V3 |
+| OLED GND | GND |
+| Button, one leg | GPIO27 |
+| Button, diagonal leg | GND |
+
+On a single breadboard the board leaves free holes on one side only. There,
+3V3 reaches a spare column through a jumper under the board, and the mic's GND
+column is the shared ground. Pins are defined in
+`firmware/include/board_pins.h`. Single-part diagrams:
+[microphone](docs/wiring-max4466.png), [display](docs/wiring-oled.png).
+
 ## Firmware
 
 ```powershell
@@ -136,15 +158,38 @@ for you:
 powershell -ExecutionPolicy Bypass -File C:\kehkey\firmware\tools\write_secrets.ps1
 ```
 
-### Button behaviour (phase 3)
+### Button behaviour
 
-Press and release **BOOT** once: the board streams `data/sample.wav` to the
-server at real-time speed and types each phrase, followed by a space, as its
-transcript arrives. Nothing needs to be held; holding to talk comes with the
-microphone in phase 4. A press during a stream is ignored.
+The talk button is an external push button between **GPIO27** and GND
+([wiring](#wiring)). BOOT is only used for uploading.
 
-Setting `kStreamAudio = false` in `firmware/include/app_config.h` gives the
-phase 2 behaviour instead: upload `data/sample.mp3` in one request.
+Hold the button and speak: audio is streamed while it is held, and each phrase
+is typed at the next pause. Release it to finish.
+
+`kMode` in `firmware/include/app_config.h` selects the earlier behaviours:
+`StreamFile` (press and release streams `data/sample.wav`) or `UploadFile`
+(press and release uploads `data/sample.mp3`).
+
+### Status display
+
+Optional SSD1306-compatible 128x64 I2C OLED: SDA to **GPIO32**, SCL to
+**GPIO13**, VCC to 3V3, GND to GND ([diagram](docs/wiring-oled.png)). It shows
+the state (READY, LISTEN, WAIT, TYPING, NO WIFI, NO HOST, NOSERVER), the Wi-Fi
+name and IP address, the Bluetooth name, the paired device, the computer
+transcribing, and the latest problem. Set `kDisplayEnabled` in
+`firmware/include/app_config.h` to turn it off.
+
+### Microphone
+
+A MAX4466 analog module: VCC to 3V3, GND to GND, OUT to GPIO34
+([diagram](docs/wiring-max4466.png)). It picks up the ESP32's radio
+interference, which a firmware filter only partly removes, so speak **2-3 cm**
+from it, with the gain knob at its minimum (fully anticlockwise on the tested
+module). A digital I2S mic (INMP441) is the planned replacement.
+
+To keep a copy of what the mic sends (stays on your computer), start the server
+with the environment variable `APP_SAVE_STREAM_AUDIO=true`; files go to
+`server/testdata/streams/`.
 
 Start the server without `--host 127.0.0.1` so the board can reach it.
 
@@ -166,6 +211,34 @@ Never hold BOOT while resetting or plugging in: that starts the bootloader.
 If pairing misbehaves: remove Kehkey on the host, run `pio run -t erase`, then
 upload and pair again. (Erase also removes uploaded files.)
 
+## Choosing the speech-to-text service
+
+| Provider | Where it runs | Needs |
+| --- | --- | --- |
+| `whisper_local` (default) | This computer | Nothing |
+| `sarvam` | [Sarvam AI](https://docs.sarvam.ai) | `APP_SARVAM_API_KEY` |
+| `elevenlabs` | [ElevenLabs](https://elevenlabs.io) Scribe | `APP_ELEVENLABS_API_KEY` |
+
+Put keys in `server/.env` (never in the firmware or git). Then either set
+`APP_STT_PROVIDER` there, or choose at start:
+
+```powershell
+cd C:\kehkey\server
+.venv\Scripts\python.exe -m app --provider sarvam
+```
+
+The device needs no change. With a cloud service, your speech is sent to that
+company and may use paid credits. Speech is still split at pauses on this
+computer, and silence is not sent.
+
+Compare services on the same recordings (this sends them to each service that
+has a key):
+
+```powershell
+cd C:\kehkey\server
+.venv\Scripts\python.exe tools\compare_providers.py ..\firmware\input.m4a ..\firmware\input2.m4a
+```
+
 ## Server settings
 
 Set in `server/.env`. All options are in `server/app/config.py`.
@@ -173,7 +246,7 @@ Set in `server/.env`. All options are in `server/app/config.py`.
 | Setting | Default | Notes |
 | --- | --- | --- |
 | `APP_WHISPER_MODEL` | `small.en` | `base.en` is about 3x faster, less accurate |
-| `APP_STT_PROVIDER` | `whisper_local` | New providers go in `server/app/stt/` |
+| `APP_STT_PROVIDER` | `whisper_local` | See above. New providers go in `server/app/stt/` |
 | `APP_VAD_MIN_SILENCE_MS` | `600` | Pause that ends a phrase when streaming |
 
 ## Firewall and IP address (needed from phase 2)

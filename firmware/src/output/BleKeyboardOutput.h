@@ -24,6 +24,12 @@ class BleKeyboardOutput : public TextOutput,
   bool type(const char *text) override;
   // Why typing is or is not possible, for logs.
   const char *status() const;
+  bool connected() const { return connected_; }
+  // Call from the main loop while idle: asks a newly paired host for its name.
+  // Briefly blocks when it does.
+  void pollHostName();
+  // The host's name, its Bluetooth address if it gives no name, or "".
+  const String &hostName() const { return hostName_; }
 
  private:
   void onConnect(NimBLEServer *server, NimBLEConnInfo &info) override;
@@ -51,4 +57,11 @@ class BleKeyboardOutput : public TextOutput,
   std::atomic<bool> encrypted_{false};
   std::atomic<bool> subscribed_{false};
   std::atomic<uint16_t> interval_{0};  // connection interval in 1.25 ms units
+  std::atomic<uint32_t> pairings_{0};  // counts encrypted connections
+
+  // Used only by the main loop.
+  String hostName_;
+  uint32_t namedPairing_ = 0;
+  uint32_t nameTryAt_ = 0;
+  uint8_t nameTries_ = 0;
 };

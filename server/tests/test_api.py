@@ -1,5 +1,6 @@
 """API contract tests with a fake provider (no model needed)."""
 
+import wave
 from pathlib import Path
 
 import pytest
@@ -132,6 +133,26 @@ def test_stream_errors(client, send, code):
         send(socket)
         message = socket.receive_json()
     assert (message["type"], message["code"]) == ("error", code)
+
+
+@pytest.mark.parametrize("save", [True, False])
+def test_stream_audio_is_saved_only_when_asked(tmp_path, save):
+    folder = tmp_path / "streams"
+    app = create_app(settings(save_stream_audio=save, stream_audio_dir=folder), FakeProvider())
+    with TestClient(app) as client, client.websocket_connect(STREAM, headers=AUTH) as socket:
+        socket.receive_json()
+        socket.send_bytes(b"\x01\x00" * 100)
+        socket.send_bytes(b"\x02\x00" * 50)
+        socket.send_json({"type": "stop"})
+        assert socket.receive_json()["text"] == "got 300"
+        socket.receive_json()
+    if not save:
+        assert not folder.exists()
+        return
+    (path,) = folder.glob("*.wav")
+    with wave.open(str(path), "rb") as reader:
+        assert reader.getframerate() == 16000
+        assert reader.readframes(1000) == b"\x01\x00" * 100 + b"\x02\x00" * 50
 
 
 def test_stream_idle_timeout():

@@ -9,6 +9,9 @@ __pycache__/
 
 # PlatformIO
 .pio/
+# Serial monitor logs contain network names and transcripts
+*.log
+logs/
 
 # Audio: your recordings and generated clips
 server/testdata/
@@ -16,6 +19,13 @@ firmware/*.m4a
 firmware/*.wav
 firmware/*.mp3
 firmware/data/
+
+# Photos (they can carry location data)
+wiring_images/
+*.heic
+*.HEIC
+*.jpg
+*.jpeg
 
 # Editors and operating systems
 .vscode/

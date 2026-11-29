@@ -185,10 +185,15 @@ What this means for the POC
 
 ## Progress
 
-Current phase: **4, not started**. **Phase 3 is complete**: confirmed on the
-real board by the owner on 2026-11-28 ("Phase 3 OK"). Next: investigate the
-network stalls (see Phase 3 below), then propose the INMP441 wiring before the
-owner connects anything. Phase 0 was confirmed by the owner on
+Current phase: **waiting for the digital mic (phase 7)**. Phase 5 (external
+button) is complete. Phase 6: the display works; a dictation check with it
+fitted (heap, audio keeping up) has not been recorded. Phase 8 (battery) is
+deferred. Cloud speech-to-text is working with Sarvam (all 2026-11-29; see the
+Phase notes below). **Phase 4 is closed** by the owner (2026-11-29, "there is nothing to do
+in phase 4"), with the limitation that the MAX4466 needs very close speech.
+**Nothing after Phase 3 is committed yet.** **Phase 3 is complete**: confirmed
+on the real board by the owner on 2026-11-28 ("Phase 3 OK"). Phase 0 was
+confirmed by the owner on
 2026-11-28 ("works"). **Phase 1 is complete**: confirmed on the real board by
 the owner on 2026-11-28 ("works as expected") with the type-on-release build.
 
@@ -272,6 +277,8 @@ the Phase 2 upload that took 5.2 s may be related. Harmless with a file. For
 the live mic, 4.5 s is about 144 KB of PCM, more than the free heap. The
 WebSocket library gives up on a send after 5 s. Investigate before phase 4.
 (The firmware's "built" time only changes when `main.cpp` is recompiled.)
+
+How it works:
 - `StreamMode`: press and release starts; `WavFileSource` (a `PcmSource`, so
   the mic can replace it) releases 64 ms chunks at real-time speed; `SttStream`
   uses `links2004/WebSockets@2.7.3`; `TypingQueue` types on its own task.
@@ -284,6 +291,129 @@ WebSocket library gives up on a send after 5 s. Investigate before phase 4.
 - Phase 4 notes: change the trigger to hold-to-talk; a blocking send must not
   stall the mic (separate capture task and buffer); the mic must start at press
   while the socket is still connecting.
+
+### Before phase 4 (proposed 2026-11-28)
+- **Mic changed:** the owner's mic is a **MAX4466 analog module**, not the
+  INMP441 in the brief. Wiring (diagram `docs/wiring-max4466.png`), not yet
+  confirmed: VCC 3V3, GND GND, OUT **GPIO34** (ADC1, usable with Wi-Fi).
+  Phase 4 must read it with the ESP32 ADC (I2S built-in ADC mode, 16 kHz),
+  remove the DC offset and scale to 16-bit; keep it behind `PcmSource` so an
+  INMP441 can replace it. Expect more noise than a digital mic; test accuracy.
+- No SD card is needed (`SD` on an INMP441 is its data pin).
+
+### Phase 4 (branch `phase-4`, not committed; compiles, not yet on the board)
+- Owner reported "wiring done" 2026-11-28 (no photo; verify with the check).
+- `AnalogMic` (a `PcmSource`): I2S built-in ADC mode, capture task, 64 KB
+  buffer, DC removal. Logs a start-up check (rest level should be near 2000,
+  background level, samples per second) and levels while recording.
+- `config::kMode`: `Microphone` (hold to talk), `StreamFile`, `UploadFile`.
+- Server: `APP_SAVE_STREAM_AUDIO=true` saves each stream to
+  `server/testdata/streams/`. 45 tests pass.
+- `firmware/tools/read_serial.py COM3 <seconds>` resets the board and prints
+  its log (close the monitor first).
+- First board check (2026-11-28): rest level 1943 and 1599 on two starts (mic
+  responding), background -17 dB (far too loud), **88,192 samples per second**
+  (16 kHz overflows the ESP32 I2S clock divider in ADC mode). Heap with the
+  buffer: about 60,500 free after Wi-Fi, lowest 57,224, largest block 47,092.
+- Fix, awaiting board check: sample at 32 kHz and average pairs to 16 kHz. This
+  **departs from the brief's "no downsampling" rule**; the owner has been told.
+- Then verify: rate, noise and clipping (check now runs after Wi-Fi starts),
+  saved audio, dictation.
+- 32 kHz fix on the board (2026-11-28): 16,071 samples per second. With the
+  mic (header now soldered): rest level 1816-1938, background -16 to -17 dB,
+  readings 0 to about 2,860 even with the room closed. Far too noisy.
+- **D34 jumpered to 3V3 (mic OUT disconnected): every reading 4095, -90 dB,
+  three starts. The ADC and firmware are good; the noise comes from the mic,
+  its power or its wiring.** Next: reconnect, photo of the wiring, then see
+  how the gain knob changes the noise. Candidates: gain too high, poor
+  ground or VCC contact, supply noise (try 10-100 uF across mic VCC and GND).
+- Photos (`wiring_images/`, git-ignored, HEIC; ffmpeg converts them): single
+  breadboard. **Owner's wiring: a jumper under the board runs from the 3V3
+  column to a spare column, and the red wire goes from there to mic VCC** (not
+  visible in photos). An "unpowered mic" conclusion was withdrawn. Mic header
+  solder joints look messy (bad joint or bridge not ruled out).
+- `pins::kMicPower = -1` (optional GPIO power, unused).
+- Column tests passed: VCC column 4095, GND column 0; owner confirmed columns.
+- **Gain knob was the main cause.** Reseated or fully clockwise: -10 dB,
+  clipping. **Fully anticlockwise (leave it there): -28 dB, readings about
+  1200-2070, no clipping**, three starts. Dips below the rest level (about
+  1880) are larger than rises; supply noise suspected, untested.
+- Voice test (21:15-21:16, two recordings): streaming works (no audio lost,
+  furthest behind 176 ms, lowest heap 55,784) but only "Let's..." recognised.
+  Level about -25 dB throughout. **Noise is radio interference: 92-95% downward
+  spikes, median gap 14-15 ms, tone at 67 Hz and its harmonics, matching the
+  15 ms BLE connection interval; 49-62% of the energy.** Mic sits beside the
+  ESP32 antenna.
+- Next, one change at a time, compared with the boot check (-28 dB): move the
+  mic to the USB end of the breadboard; then 10-100 uF across mic VCC and GND.
+  Later options: firmware spike filtering; INMP441 (digital).
+- Moved to the USB end: boot check -24 to -25 dB (was -28). **No improvement**,
+  so the noise likely arrives through power or ground rather than the antenna.
+- Offline trial on the two voice recordings: spikes are short (median 3
+  samples, 90% under 10). Removing them (13% of samples interpolated) turned
+  "Let's..." / nothing into full sentences, consistent across filter variants.
+  Accuracy unknown until the owner says what was spoken. Not in firmware.
+- No capacitor available (owner offered an SW-520D tilt switch and an IRF540N
+  MOSFET; neither is usable).
+- **Spike filter added** (`audio/SpikeFilter`, factor 3, floor 2500, downward
+  only, 32 samples delay; `kMicSpikeFactor = 0` disables). The compiled C++ was
+  run on this PC (zig, undefined-behaviour checks): matches the tuning mirror;
+  clean speech transcript unchanged; noisy recordings went from "Let's..." and
+  nothing to full sentences, with unknown accuracy. Firmware builds (static RAM
+  61,628). **Not yet uploaded or tested on the board.**
+- Residual noise is still about -28 dB. Recommend an INMP441 if dictation stays
+  unreliable.
+- Board test with the filter (build 21:30, recording 21:36, 16.4 s): **nothing
+  recognised or typed.** Filter replaced 11.4% of samples and removed most
+  spikes; stream fine (furthest behind 112 ms, nothing lost). The spectrogram
+  shows speech only faintly above the remaining noise (flat -26 to -28 dB, with
+  a 67 Hz Bluetooth tone). Stop tuning software for this mic unless a
+  very close (2-3 cm) speech test works. The owner is considering buying an
+  INMP441 (a combo pack with a MAX98357A amplifier, which is not needed).
+- **Phase 4 works at close range** (2026-11-28 21:39, owner: "worked!"): 14.1 s
+  hold, four phrases, the first three typed while still holding, finished
+  0.65 s after release, nothing lost, furthest behind 144 ms. **Lowest heap
+  45,196** (watch this before adding TLS). Typed "This is the test of... me
+  using this Eboard. I am speaking. Can you hear me?"; the same audio as one
+  file gave "This is the test of me using this keyboard. ..." so phrase
+  splitting costs accuracy (try `APP_VAD_MIN_SILENCE_MS=900`).
+- Not yet confirmed as complete or committed. `APP_SAVE_STREAM_AUDIO` is still
+  on in the owner's server window.
+- Reading serial output: use `read_serial.py` (reads only waiting bytes; the
+  CP210x 6.7.6 driver returned repeated data to timed reads).
+- Stall test: `pio device monitor -f time -f log2file` (logs in
+  `firmware/logs/`), 5 streams per setup. A as is; B tablet off the hotspot and
+  other Bluetooth devices off; C also the PC's USB Wi-Fi and Bluetooth adapters
+  moved well apart.
+  - **A** (`device-monitor-261128-191511.log`): furthest behind 405, 393, 170,
+    2058, 356 ms (median 393, worst 2058); all 4 phrases each time; signal
+    -19 dBm; lowest heap 112,744.
+  - **B** (same log, streams 6-10): furthest behind 76, 66, 66, 66, 78 ms (no
+    stall); tablet confirmed off the hotspot (board was the only client);
+    whether other Bluetooth devices were off was not verified; lowest heap
+    unchanged at 112,744.
+  - C: skipped as unnecessary. Cause not proven: whether the tablet was
+    connected in A was not checked, and the first Phase 3 session had no stalls.
+  - Plan: phase 4 gets a capture task and about 2 s (64 KB) of audio buffer,
+    logging any dropped audio; verify the remaining heap on the board.
+
+### Further phases (requested by the owner 2026-11-29; plan not yet confirmed)
+This lifts the brief's "no screen code" rule, which covered phases 0-4. Same
+rules apply: one phase at a time, propose wiring first, owner tests.
+
+5. External push button instead of BOOT: D27 to button to GND (BOOT is still
+   needed to upload).
+6. OLED GME12864-11/12/13 (0.96", 128x64, I2C expected; confirm controller and
+   pin order): SDA D32, SCL D13. Show Wi-Fi name, IP address, Bluetooth name,
+   connected host's name, status. Host name needs a GATT read from the host
+   (central role is disabled now), may be unavailable; watch heap.
+7. Digital mic arriving 2026-11-29 (confirm it is an INMP441), replaces the
+   MAX4466: SCK D26, WS D25, SD D33, L/R GND, native 16 kHz, spike filter off.
+8. Power without USB using the owner's "ES-3x2" module: **not identified** (web
+   search found nothing); need photos before any wiring.
+
+Breadboard: only the VIN/D34 side has free holes. Plan: 3V3 jumper to the red
+rail, GND to the blue rail; never VIN on the red rail.
 
 ### Status
 - [x] Server: health, info, file and streaming endpoints, token, provider
@@ -298,13 +428,87 @@ WebSocket library gives up on a send after 5 s. Investigate before phase 4.
       flash, no PSRAM. The board cannot enter download mode by itself: hold
       BOOT from before starting the upload until "Writing at".
 - [x] GitHub: `origin` is https://github.com/ishaankarnik11/kehkey.git
-      (public). `main` holds Phases 0-2. Branch `phase-3` holds Phase 3 on top
-      (pushed 2026-11-28, not merged into `main`). Commit, push and merge only
-      when the owner asks.
+      (public). `main` holds Phases 0-2. Branch `phase-3` holds Phase 3 on top.
+      Branch `phase-4` holds Phases 4-6 and the cloud providers on top of that
+      (pushed 2026-11-29). Nothing after Phase 2 is merged into `main`. Commit,
+      push and merge only when the owner asks. "Not committed" remarks in the
+      notes below date from before that push.
 - [x] Phase 1 tested on the board.
 - [x] Phase 2 tested on the board.
 - [x] Phase 3 tested on the board.
-- [ ] Phase 4.
+- [x] Phase 4 tested on the board (close-range speech only).
+- [x] Phase 5 tested on the board (2026-11-29, owner: "working"). Button on
+      GPIO27, ground shared with the mic's GND column. Holds of 77 s and 44 s:
+      8 and 5 phrases typed during the hold, 0 ms audio lost, furthest behind
+      112 ms, lowest heap 45,088. Owner (said while dictating): holding the
+      button is hard and uncomfortable, and suspected memory had run out (it
+      had not: quiet speech was missed, the mic limitation). One release was
+      followed 78 ms later by a press, ignored because the stream was still
+      finishing; a short release grace period or a press-to-start,
+      press-to-stop option would address this (not built, ask first).
+- [ ] Phases 6-8.
+- Phase 6 (2026-11-29): code written, compiles (static RAM 62,356, flash
+  1,291,645), **not wired or tested**. `display/StatusScreen` (U8g2 2.36.18
+  text mode, no frame buffer, address 0x3C/0x3D) and `StatusReporter`. NimBLE
+  central role re-enabled to read the host's name (GAP 0x2A00, with address
+  fallback). Diagram `docs/wiring-oled.png`.
+  - Board, 2026-11-29: owner "display working!". Found at 0x3C, start-up takes
+    about 1.4 s, host name read ("ISHAAN-PC"). Heap after server check 55,156,
+    lowest at idle 51,988 (about 5 KB less than before). Mic boot check -24 dB
+    in three starts (-31 dB once without the display; -24 to -33 seen without
+    it the day before, so no conclusion).
+  - Owner asked for 180 degree rotation: `kDisplayRotate180 = true`, uploaded.
+  - **With the display fitted, dictation mostly fails.** Recordings 06:00-06:03
+    have a noise floor of -21 to -23 dB against -33 dB at 05:42-05:44 (no
+    display), up 9-14 dB in every band with the same frequencies; speech
+    detected in 0-1% of frames in most (one 39%). Suspected: the display's
+    current on the shared 3V3 column and, especially, its ground in the mic's
+    GND column (suggested by Claude).
+  - Test: all four display wires disconnected gave -25 dB in three starts
+    (with it -24; before fitting it -31). **The display being connected is not
+    the main cause.** Next suspects: mic, wires or the 3V3 jumper disturbed
+    while fitting; gain knob moved; wire routing.
+  - **Owner stopped MAX4466 troubleshooting** (2026-11-29, it is being
+    replaced). Not checked: dictation with the display fitted (audio keeping
+    up, heap during a stream, screen states); do this in phase 7.
+- Phase 8 started by the owner 2026-11-29: battery plus on/off switch. No
+  wiring until the power module, battery and switch are identified from photos
+  (none received). Intended shape: battery -> charger/protection/5 V output
+  module -> switch in the + lead -> VIN, common GND; 500 mA or more; never raw
+  battery to 3V3; not powered from battery and USB at once until checked.
+  - Owner has a **2xAA holder** (red and black leads). 3 V is too low for VIN
+    and unreliable on 3V3: do not connect it alone. Offered: 4xAA (or two such
+    holders in series) via switch to VIN; or a 5 V boost module (500 mA+); or a
+    USB power bank. Relation to "ES-3x2" unknown.
+  - **Deferred by the owner (2026-11-29):** stay on USB for now (4xAA too
+    bulky); they will order a LiPo later. Resume phase 8 when parts arrive.
+- **Cloud speech-to-text (2026-11-29).** The owner dropped the idea of the
+  board calling an API directly: the board talks only to our server, no API
+  key in firmware, and later LLM processing of the raw text happens on the
+  server before text reaches the board (not built). Built: providers `sarvam`
+  (REST, saaras:v4, en-IN) and `elevenlabs` (batch, scribe_v3) beside
+  `whisper_local`; shared phrase splitting (`stt/segmented.py`, `stt/cloud.py`);
+  `python -m app --provider NAME`; `tools/compare_providers.py`. 70 tests pass
+  against a fake service; local Whisper re-tested end to end. Not committed.
+- **Sarvam works for real** (2026-11-29, owner added the key). On the phone-mic
+  clips `input.m4a` and `input2.m4a`, streamed at real speed, phrases of
+  `input2` arrived at 6.5, 13.8, 16.1, 20.5 s with Sarvam against 7.4, 14.7,
+  17.1, 21.5 s with local Whisper (one run each). Wording differs slightly
+  ("I am" vs "I'm", "3rd" vs "third"); the owner has not said which is right.
+  ElevenLabs: no key, never called.
+  - From the board (owner, 2026-11-29): "already working better" with Sarvam
+    even on the MAX4466. After the suggestion of `APP_VAD_MIN_SILENCE_MS=900`
+    they reported "works". Not yet saved in `.env`. Offered, not built: Sarvam
+    `keyterms` for words such as mic, ESP32, Kehkey.
+- Wiring diagrams: `docs/wiring-current.png` (everything as wired, keep it up to
+  date when wiring changes), plus the mic and display diagrams. The earlier
+  button diagram was removed because it showed a ground rail that was not used.
+- Bluetooth headset as the mic (asked 2026-11-29): not practical here. It
+  needs Bluetooth Classic HFP, which NimBLE lacks; Bluedroid costs much more
+  RAM; the ESP32-S3 has no Classic Bluetooth.
+- Phase 7 waits for the mic (confirm the model). Ground plan then: black wire
+  from ESP GND to the blue rail, and mic GND, L/R, button and display ground
+  from the rail; 3V3 jumper column for display VCC and mic VDD.
 
 ### Choices made
 - `espressif32@6.13.0` (Arduino core 2.0.17, lighter on RAM than 3.x) and

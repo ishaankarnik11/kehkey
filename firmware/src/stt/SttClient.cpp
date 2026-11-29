@@ -57,12 +57,14 @@ bool SttClient::readReply(HTTPClient &http, int status, JsonDocument &reply) {
 }
 
 bool SttClient::checkServer() {
+  serverName_ = "";
   HTTPClient http;
   if (!prepare(http, kInfoPath)) return false;
   JsonDocument reply;
   const bool ok = readReply(http, http.GET(), reply);
   if (ok) {
-    LOGF("server", "reached %s on \"%s\", provider %s", serverUrl_, reply["machine"] | "?",
+    serverName_ = reply["machine"] | "?";
+    LOGF("server", "reached %s on \"%s\", provider %s", serverUrl_, serverName_.c_str(),
          reply["stt"]["provider"] | "?");
   }
   http.end();

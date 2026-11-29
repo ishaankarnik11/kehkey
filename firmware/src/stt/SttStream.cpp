@@ -124,7 +124,9 @@ void SttStream::onMessage(const uint8_t *payload, size_t length) {
 
   if (strcmp(type, "ready") == 0 && state_ == State::Connecting) {
     state_ = State::Ready;
-    LOGF("stream", "server \"%s\" is ready", message["machine"] | "?");
+    unreachable_ = false;
+    serverName_ = message["machine"] | "?";
+    LOGF("stream", "server \"%s\" is ready", serverName_.c_str());
   } else if (strcmp(type, "transcript") == 0) {
     if (state_ == State::Finishing) waitingSince_ = millis();
     const char *text = message["text"] | "";
@@ -139,6 +141,7 @@ void SttStream::onMessage(const uint8_t *payload, size_t length) {
 
 void SttStream::fail(const char *reason) {
   if (!active()) return;
+  if (state_ == State::Connecting) unreachable_ = true;
   state_ = State::Failed;
   LOGF("stream", "ERROR: %s", reason);
 }

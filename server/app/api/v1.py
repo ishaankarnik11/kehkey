@@ -17,6 +17,7 @@ from starlette.requests import ClientDisconnect
 from .. import API_VERSION
 from ..auth import is_authorized
 from ..errors import ApiError
+from ..recorder import save_to_wav
 from ..stt import AudioDecodeError, STTError, STTProvider
 from ..stt.base import CHANNELS, SAMPLE_RATE, SAMPLE_WIDTH, STREAM_FORMAT
 from ..textclean import clean_for_typing
@@ -173,6 +174,8 @@ async def transcribe_stream(websocket: WebSocket) -> None:
             settings.stream_idle_timeout_s,
             settings.max_stream_seconds * SAMPLE_RATE * SAMPLE_WIDTH,
         )
+        if settings.save_stream_audio:
+            audio = save_to_wav(audio, settings.stream_audio_dir)
         async for segment in state.provider.transcribe_stream(audio):
             text = clean_for_typing(segment.text)
             if not text:

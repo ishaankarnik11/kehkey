@@ -41,6 +41,9 @@ class STTProvider(ABC):
     async def load(self) -> None:
         """Prepare the provider at server start (load models, check keys)."""
 
+    async def close(self) -> None:
+        """Release connections at server stop."""
+
     def info(self) -> dict:
         return {"provider": self.name}
 

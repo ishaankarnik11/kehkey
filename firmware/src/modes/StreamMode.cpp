@@ -16,6 +16,7 @@ void StreamMode::handle(ButtonEvent event) {
   if (event == ButtonEvent::Pressed) {
     LOGF("button", "pressed");
     pressed_ = true;
+    if (holdToTalk_) start();
     return;
   }
   if (event != ButtonEvent::Released) return;
@@ -24,24 +25,48 @@ void StreamMode::handle(ButtonEvent event) {
   // Ignore the release of a button that was already held at start-up.
   if (!pressed_) return;
   pressed_ = false;
-  start();
+  if (holdToTalk_) {
+    release();
+  } else {
+    start();
+  }
 }
 
 void StreamMode::start() {
   if (busy_) {
-    LOGF("mode", "already streaming, press ignored");
+    LOGF("mode", "still working on the last recording, press ignored");
     return;
   }
   if (!wifi_.connected()) {
     LOGF("mode", "not streaming: Wi-Fi is not connected");
+    problem_ = "not sent: no WiFi";
     return;
   }
+  problem_ = "";
   logHeap("before stream");
   openedAt_ = millis();
   sourceStarted_ = false;
   audioStartedAt_ = audioEndedAt_ = bytesSent_ = longestSendMs_ = largestLagMs_ = 0;
   phrases_ = 0;
+  // The microphone starts now, so nothing said while connecting is lost.
+  if (holdToTalk_ && !startSource()) return;
   busy_ = stream_.open();
+  recording_ = busy_;
+  if (!busy_) source_.stop();
+}
+
+bool StreamMode::startSource() {
+  if (!source_.start()) return false;
+  sourceStarted_ = true;
+  audioStartedAt_ = millis();
+  return true;
+}
+
+void StreamMode::release() {
+  if (!busy_ || !recording_) return;
+  recording_ = false;
+  audioEndedAt_ = millis();
+  source_.endRecording();
 }
 
 void StreamMode::poll() {
@@ -64,20 +89,21 @@ void StreamMode::poll() {
 }
 
 void StreamMode::sendAudio() {
+  // A stored recording starts only once the server is listening.
   if (!sourceStarted_) {
-    if (!source_.start()) {
+    if (!startSource()) {
       end(false);
       return;
     }
-    sourceStarted_ = true;
-    audioStartedAt_ = millis();
+  }
+  if (bytesSent_ == 0 && largestLagMs_ == 0) {
     LOGF("mode", "streaming, connected in %lu ms",
-         static_cast<unsigned long>(audioStartedAt_ - openedAt_));
+         static_cast<unsigned long>(millis() - openedAt_));
     logHeap("stream connected");
   }
 
   for (int i = 0; i < kMaxChunksPerPoll; ++i) {
-    largestLagMs_ = max(largestLagMs_, source_.lagMs());
+    largestLagMs_ = max(largestLagMs_, max(source_.lagMs(), static_cast<uint32_t>(1)));
     const size_t length = source_.read(frame_ + SttStream::kHeadroom, config::kStreamChunkBytes);
     if (length == 0) break;
     const uint32_t before = millis();
@@ -93,7 +119,7 @@ void StreamMode::sendAudio() {
   if (source_.failed()) {
     end(false);
   } else if (source_.finished()) {
-    audioEndedAt_ = millis();
+    if (audioEndedAt_ == 0) audioEndedAt_ = millis();
     LOGF("mode", "all audio sent, waiting for the last phrase");
     if (!stream_.finish()) {
       LOGF("mode", "ERROR: could not send stop");
@@ -119,6 +145,12 @@ void StreamMode::end(bool ok) {
   source_.stop();
   stream_.close();
   busy_ = false;
+  recording_ = false;
+  if (!ok) {
+    problem_ = "stream failed";
+  } else if (phrases_ == 0) {
+    problem_ = "no speech heard";
+  }
   // Separates this recording's text from the next one's.
   if (addTrailingSpace_ && phrases_ > 0) output_.type(" ");
 

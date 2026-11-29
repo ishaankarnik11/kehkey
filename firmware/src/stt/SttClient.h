@@ -20,6 +20,8 @@ class SttClient {
 
   // Logs which computer answered, or why none did.
   bool checkServer();
+  // The computer that answered checkServer(), or "".
+  const String &serverName() const { return serverName_; }
   // Uploads the recording. On success `text` holds the transcript, which is
   // empty if there was no speech. Failures are logged, never returned as text.
   bool transcribeFile(AudioFileSource &source, String &text);
@@ -33,4 +35,5 @@ class SttClient {
   const uint16_t connectTimeoutMs_;
   const uint16_t replyTimeoutMs_;
   const int maxReplyBytes_;
+  String serverName_;
 };

@@ -30,7 +30,10 @@ def create_app(settings: Settings | None = None, provider: STTProvider | None = 
     @asynccontextmanager
     async def lifespan(_: FastAPI):
         await provider.load()
-        yield
+        try:
+            yield
+        finally:
+            await provider.close()
 
     app = FastAPI(title=f"{settings.product_name} STT server", lifespan=lifespan)
     app.state.settings = settings
