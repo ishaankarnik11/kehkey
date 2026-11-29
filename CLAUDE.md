@@ -189,7 +189,7 @@ Current phase: **phase 7 on hold (replacement digital mic), using the old mic**.
 button) and 6 (display) are complete. Phase 8 (battery) is deferred. Cloud speech-to-text is working with Sarvam (all 2026-11-29; see the
 Phase notes below). **Phase 4 is closed** by the owner (2026-11-29, "there is nothing to do
 in phase 4"), with the limitation that the MAX4466 needs very close speech.
-**Phase 10 (dictation mode) confirmed on the board**; the menu, saved devices, service choice, dictation and cost display were committed and pushed on branch `stt-choice` on 2026-11-29 (not merged). Next: the LLM refiner for dictation. Phases 0-6 are on `main`. **Phase 3 is complete**: confirmed
+**Phase 10 (dictation mode) confirmed on the board**; the menu, saved devices, service choice, dictation and cost display were committed on branch `stt-choice` and merged into `main` on 2026-11-29. Next: the LLM refiner for dictation. **Phase 3 is complete**: confirmed
 on the real board by the owner on 2026-11-28 ("Phase 3 OK"). Phase 0 was
 confirmed by the owner on
 2026-11-28 ("works"). **Phase 1 is complete**: confirmed on the real board by
@@ -505,9 +505,11 @@ rail, GND to the blue rail; never VIN on the red rail.
       flash, no PSRAM. The board cannot enter download mode by itself: hold
       BOOT from before starting the upload until "Writing at".
 - [x] GitHub: `origin` is https://github.com/ishaankarnik11/kehkey.git
-      (public). On 2026-11-29 the owner had `phase-4` merged into `main`, so
-      `main` holds Phases 0-6 and the cloud providers. The `phase-3` and
-      `phase-4` branches remain. Start new work on a new branch from `main`.
+      (public). On 2026-11-29 the owner had `phase-4`, and later `stt-choice`,
+      merged into `main`, so `main` holds Phases 0-6, the cloud providers, the
+      cost display, menu, saved devices, Phases 9-10 and the unused INMP441
+      code. Branches `phase-3`, `phase-4` and `stt-choice` are on GitHub too.
+      Start new work on a new branch from `main`.
       Commit, push and merge only when the owner asks. "Not committed" remarks
       in the notes below date from before the 2026-11-29 push.
 - [x] Phase 1 tested on the board.
