@@ -16,7 +16,12 @@ void StreamMode::handle(ButtonEvent event) {
   if (event == ButtonEvent::Pressed) {
     LOGF("button", "pressed");
     pressed_ = true;
-    if (holdToTalk_) start();
+    if (!liveSource_) return;
+    if (dictation_ && recording_) {
+      release();  // the second press ends a dictation
+    } else {
+      start();
+    }
     return;
   }
   if (event != ButtonEvent::Released) return;
@@ -25,10 +30,10 @@ void StreamMode::handle(ButtonEvent event) {
   // Ignore the release of a button that was already held at start-up.
   if (!pressed_) return;
   pressed_ = false;
-  if (holdToTalk_) {
-    release();
-  } else {
+  if (!liveSource_) {
     start();
+  } else if (!dictation_) {
+    release();  // the end of hold to talk
   }
 }
 
@@ -49,7 +54,7 @@ void StreamMode::start() {
   audioStartedAt_ = audioEndedAt_ = bytesSent_ = longestSendMs_ = largestLagMs_ = 0;
   phrases_ = 0;
   // The microphone starts now, so nothing said while connecting is lost.
-  if (holdToTalk_ && !startSource()) return;
+  if (liveSource_ && !startSource()) return;
   busy_ = stream_.open();
   recording_ = busy_;
   if (!busy_) source_.stop();
@@ -71,6 +76,10 @@ void StreamMode::release() {
 
 void StreamMode::poll() {
   if (!busy_) return;
+  if (dictation_ && recording_ && millis() - openedAt_ >= config::kMaxDictationMs) {
+    LOGF("mode", "dictation reached its time limit, stopping");
+    release();
+  }
   stream_.poll();
 
   switch (stream_.state()) {

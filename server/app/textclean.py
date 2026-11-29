@@ -41,3 +41,18 @@ def clean_for_typing(text: str) -> str:
         "".join(c for c in word if " " < c <= "~") for word in text.split()
     )
     return " ".join(word for word in words if word)
+
+
+def split_for_typing(text: str, limit: int) -> list[str]:
+    """Cut text between words into pieces of at most `limit` characters.
+
+    Joined with single spaces they give the text back. A word longer than the
+    limit stays whole.
+    """
+    pieces: list[str] = []
+    for word in text.split():
+        if pieces and len(pieces[-1]) + 1 + len(word) <= limit:
+            pieces[-1] += " " + word
+        else:
+            pieces.append(word)
+    return pieces

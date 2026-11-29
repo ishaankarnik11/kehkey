@@ -10,7 +10,8 @@ from starlette.websockets import WebSocketDisconnect
 from app.config import Settings
 from app.main import create_app
 from app.stt import AudioDecodeError, Segment, STTError, STTProvider, Transcript
-from app.textclean import clean_for_typing
+from app.stt.choices import create_providers
+from app.textclean import clean_for_typing, split_for_typing
 
 TOKEN = "test-token"
 AUTH = {"Authorization": f"Bearer {TOKEN}"}
@@ -19,6 +20,7 @@ STREAM = "/api/v1/transcribe/stream"
 
 class FakeProvider(STTProvider):
     name = "fake"
+    label = "Fake"
 
     async def transcribe_file(self, path: Path) -> Transcript:
         data = path.read_bytes()
@@ -133,6 +135,161 @@ def test_stream_errors(client, send, code):
         send(socket)
         message = socket.receive_json()
     assert (message["type"], message["code"]) == ("error", code)
+
+
+class PaidProvider(FakeProvider):
+    label = "Paid"
+    currency = "INR"
+    price_per_hour = 36.0  # one paisa per second
+
+    async def transcribe_file(self, path: Path) -> Transcript:
+        return Transcript(text="words", duration_ms=2500, billed_seconds=3)
+
+    async def transcribe_stream(self, audio):
+        async for _ in audio:
+            pass
+        yield Segment(text="", start_ms=0, end_ms=1, billed_seconds=2)  # charged, no words
+        yield Segment(text="hello", start_ms=2, end_ms=3, billed_seconds=5)
+
+
+def test_service_and_cost_are_reported():
+    with TestClient(create_app(settings(), PaidProvider())) as client:
+        stt = client.get("/api/v1/info", headers=AUTH).json()["stt"]
+        assert (stt["label"], stt["currency"]) == ("Paid", "INR")
+        cost = client.post("/api/v1/transcribe", content=b"abc", headers=AUTH).json()["cost"]
+        assert cost == {"billed_seconds": 3, "amount": 0.03, "currency": "INR"}
+        with client.websocket_connect(STREAM, headers=AUTH) as socket:
+            ready = socket.receive_json()
+            assert (ready["service"], ready["currency"]) == ("Paid", "INR")
+            socket.send_json({"type": "stop"})
+            messages = [socket.receive_json() for _ in range(4)]
+    assert [m["type"] for m in messages] == ["usage", "usage", "transcript", "done"]
+    assert [m["amount"] for m in messages[:2]] == [0.02, 0.05]
+    assert messages[3]["segments"] == 1
+
+
+def test_free_service_reports_no_usage(client):
+    cost = client.post("/api/v1/transcribe", content=b"abcd", headers=AUTH).json()["cost"]
+    assert cost == {"billed_seconds": 0, "amount": 0.0, "currency": ""}
+
+
+class OtherProvider(FakeProvider):
+    name = "other"
+    label = "Other"
+
+    async def transcribe_file(self, path: Path) -> Transcript:
+        return Transcript(text="from the other one", duration_ms=1)
+
+
+class BrokenProvider(FakeProvider):
+    name = "broken"
+
+    async def load(self) -> None:
+        raise RuntimeError("no model")
+
+
+def test_device_chooses_the_service():
+    app = create_app(settings(), FakeProvider(), others=[OtherProvider(), BrokenProvider()])
+    with TestClient(app) as client:
+        stt = client.get("/api/v1/info", headers=AUTH).json()["stt"]
+        assert stt["provider"] == "fake"
+        # The one that failed to load is not offered.
+        assert [c["id"] for c in stt["choices"]] == ["fake", "other"]
+        assert stt["choices"][1] == {"id": "other", "label": "Other", "currency": ""}
+
+        def post(query):
+            return client.post("/api/v1/transcribe" + query, content=b"abc", headers=AUTH)
+
+        assert post("?provider=other").json()["text"] == "from the other one"
+        assert post("?provider=").json()["text"] != "from the other one"
+        refused = post("?provider=broken")
+        assert (refused.status_code, refused.json()["error"]["code"]) == (400, "unknown_provider")
+
+        for query, name in (("", "fake"), ("?provider=other", "other")):
+            with client.websocket_connect(STREAM + query, headers=AUTH) as socket:
+                assert socket.receive_json()["provider"] == name
+        with client.websocket_connect(STREAM + "?provider=nope", headers=AUTH) as socket:
+            assert socket.receive_json()["code"] == "unknown_provider"
+
+
+def test_configured_choices_leave_out_services_without_a_key():
+    def offered(**kwargs):
+        providers = create_providers(settings(**kwargs))
+        return providers.default.name, [p.name for p in providers.offered()]
+
+    both = "sarvam,whisper_local"
+    assert offered(stt_choices=both, sarvam_api_key="") == ("whisper_local", ["whisper_local"])
+    assert offered(stt_choices=both, sarvam_api_key="k") == (
+        "whisper_local", ["sarvam", "whisper_local"])
+    # The default is offered even if the list omits it.
+    assert offered(stt_provider="sarvam", stt_choices="whisper_local", sarvam_api_key="k") == (
+        "sarvam", ["whisper_local", "sarvam"])
+    with pytest.raises(ValueError, match="nonsense"):
+        create_providers(settings(stt_choices="nonsense"))
+
+
+class TalkativeProvider(FakeProvider):
+    """Two phrases while audio arrives; fails at the end if asked to."""
+
+    async def transcribe_stream(self, audio):
+        yield Segment(text="one two three", start_ms=0, end_ms=10)
+        yield Segment(text="four five", start_ms=20, end_ms=30)
+        async for chunk in audio:
+            if chunk == b"crash":
+                raise STTError("boom")
+
+
+def dictate(query, send=None, **kwargs):
+    with TestClient(create_app(settings(**kwargs), TalkativeProvider())) as client:
+        with client.websocket_connect(STREAM + query, headers=AUTH) as socket:
+            messages = [socket.receive_json()]
+            if send:
+                socket.send_bytes(send)
+            socket.send_json({"type": "stop"})
+            while messages[-1]["type"] not in ("done", "error"):
+                messages.append(socket.receive_json())
+    return messages
+
+
+def test_dictation_sends_one_block_at_the_end():
+    ready, text, done = dictate("?mode=dictation")
+    assert ready["mode"] == "dictation"
+    assert (text["text"], text["start_ms"], text["end_ms"]) == ("one two three four five", 0, 30)
+    assert done == {"type": "done", "segments": 1}
+
+
+def test_live_mode_still_sends_each_phrase():
+    for query in ("", "?mode=live"):
+        messages = dictate(query)
+        assert messages[0]["mode"] == "live"
+        assert [m.get("text") for m in messages[1:-1]] == ["one two three", "four five"]
+
+
+def test_long_dictation_arrives_in_pieces():
+    messages = dictate("?mode=dictation", dictation_piece_chars=20)
+    pieces = [m["text"] for m in messages if m["type"] == "transcript"]
+    assert pieces == ["one two three four", "five"]
+    assert [m["seq"] for m in messages if m["type"] == "transcript"] == [0, 1]
+
+
+def test_dictation_keeps_the_text_when_something_fails():
+    ready, text, error = dictate("?mode=dictation", send=b"crash")
+    assert text["text"] == "one two three four five"
+    assert error["code"] == "stt_failed"
+
+
+def test_unknown_mode_is_refused():
+    with TestClient(create_app(settings(), FakeProvider())) as client:
+        with client.websocket_connect(STREAM + "?mode=poetry", headers=AUTH) as socket:
+            assert socket.receive_json()["code"] == "unknown_mode"
+
+
+@pytest.mark.parametrize(
+    "text, pieces",
+    [("", []), ("a bb ccc", ["a bb", "ccc"]), ("tremendous a", ["tremendous", "a"])],
+)
+def test_split_for_typing(text, pieces):
+    assert split_for_typing(text, 4) == pieces
 
 
 @pytest.mark.parametrize("save", [True, False])

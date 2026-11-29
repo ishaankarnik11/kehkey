@@ -1,6 +1,6 @@
 """API version 1. The contract is documented in server/API.md.
 
-Nothing here depends on which speech-to-text provider is configured.
+Nothing here depends on which speech-to-text providers are configured.
 """
 
 import asyncio
@@ -20,10 +20,14 @@ from ..errors import ApiError
 from ..recorder import save_to_wav
 from ..stt import AudioDecodeError, STTError, STTProvider
 from ..stt.base import CHANNELS, SAMPLE_RATE, SAMPLE_WIDTH, STREAM_FORMAT
-from ..textclean import clean_for_typing
+from ..textclean import clean_for_typing, split_for_typing
 
 log = logging.getLogger(__name__)
 router = APIRouter(prefix=f"/api/{API_VERSION}")
+
+# live: each phrase is sent as soon as it is transcribed.
+# dictation: the whole text is sent once the speaker has stopped.
+STREAM_MODES = ("live", "dictation")
 
 
 def require_token(request: Request) -> None:
@@ -39,11 +43,28 @@ async def health() -> dict:
 @router.get("/info", dependencies=[Depends(require_token)])
 async def info(request: Request) -> dict:
     state = request.app.state
+    default: STTProvider = state.providers.default
     return {
         "api": API_VERSION,
         "product": state.settings.product_name,
         "machine": state.machine.name,
-        "stt": state.provider.info(),
+        "stt": {
+            **default.info(),
+            "label": default.label,
+            "currency": default.currency,
+            "choices": [
+                {"id": p.name, "label": p.label, "currency": p.currency}
+                for p in state.providers.offered()
+            ],
+        },
+    }
+
+
+def _charge(provider: STTProvider, billed_seconds: int) -> dict:
+    return {
+        "billed_seconds": billed_seconds,
+        "amount": provider.cost(billed_seconds),
+        "currency": provider.currency,
     }
 
 
@@ -62,7 +83,10 @@ async def _save_body(request: Request, target: Path, limit: int) -> int:
 async def transcribe(request: Request) -> dict:
     """The request body is the audio file itself (not a multipart form)."""
     state = request.app.state
-    provider: STTProvider = state.provider
+    wanted = request.query_params.get("provider")
+    provider: STTProvider | None = state.providers.get(wanted)
+    if provider is None:
+        raise ApiError(400, "unknown_provider", f"This server does not offer '{wanted}'")
     content_type = request.headers.get("content-type", "").lower()
     if content_type.startswith(("multipart/", "application/x-www-form-urlencoded")):
         raise ApiError(415, "unsupported_media_type", "Send the raw audio file as the body")
@@ -89,15 +113,17 @@ async def transcribe(request: Request) -> dict:
 
     processing_ms = round((time.perf_counter() - started) * 1000)
     text = clean_for_typing(result.text)
+    charge = _charge(provider, result.billed_seconds)
     log.info(
-        "File: %d bytes, %d ms audio, %d ms processing, %d characters",
-        size, result.duration_ms, processing_ms, len(text),
+        "File: %d bytes, %d ms audio, %d ms processing, %d characters, cost %.4f %s",
+        size, result.duration_ms, processing_ms, len(text), charge["amount"], provider.currency or "(free)",
     )
     return {
         "text": text,
         "duration_ms": result.duration_ms,
         "processing_ms": processing_ms,
         "machine": state.machine.name,
+        "cost": charge,
     }
 
 
@@ -157,8 +183,55 @@ async def transcribe_stream(websocket: WebSocket) -> None:
         return
 
     await websocket.accept()
-    log.info("Stream opened")
+    wanted = websocket.query_params.get("provider")
+    provider: STTProvider | None = state.providers.get(wanted)
+    if provider is None:
+        log.warning("Stream refused: %r is not offered", wanted)
+        await _fail(websocket, "unknown_provider", f"This server does not offer '{wanted}'", 1008)
+        return
+    mode = websocket.query_params.get("mode") or STREAM_MODES[0]
+    if mode not in STREAM_MODES:
+        log.warning("Stream refused: unknown mode %r", mode)
+        await _fail(websocket, "unknown_mode", f"This server has no mode '{mode}'", 1008)
+        return
+    log.info("Stream opened for %s, %s", provider.name, mode)
     count = 0
+    billed = 0
+    held: list[tuple[str, int, int]] = []  # dictation: phrases not yet sent
+
+    async def send_text(text: str, start_ms: int, end_ms: int) -> None:
+        nonlocal count
+        await websocket.send_json(
+            {
+                "type": "transcript",
+                "final": True,
+                "seq": count,
+                "text": text,
+                "start_ms": start_ms,
+                "end_ms": end_ms,
+            }
+        )
+        count += 1
+
+    async def send_held() -> None:
+        """Send everything dictated, as one block of text."""
+        if not held:
+            return
+        # The whole text in one place: later processing of it belongs here.
+        block = " ".join(text for text, _, _ in held)
+        start_ms, end_ms = held[0][1], held[-1][2]
+        held.clear()
+        for piece in split_for_typing(block, settings.dictation_piece_chars):
+            await send_text(piece, start_ms, end_ms)
+
+    async def fail(code: str, message: str, close_code: int) -> None:
+        # What was understood before the failure is not thrown away.
+        try:
+            await send_held()
+        except (WebSocketDisconnect, RuntimeError):
+            pass
+        await _fail(websocket, code, message, close_code)
+
     try:
         await websocket.send_json(
             {
@@ -167,6 +240,10 @@ async def transcribe_stream(websocket: WebSocket) -> None:
                 "channels": CHANNELS,
                 "format": STREAM_FORMAT,
                 "machine": state.machine.name,
+                "provider": provider.name,
+                "service": provider.label,
+                "currency": provider.currency,
+                "mode": mode,
             }
         )
         audio = _receive_audio(
@@ -176,35 +253,36 @@ async def transcribe_stream(websocket: WebSocket) -> None:
         )
         if settings.save_stream_audio:
             audio = save_to_wav(audio, settings.stream_audio_dir)
-        async for segment in state.provider.transcribe_stream(audio):
+        async for segment in provider.transcribe_stream(audio):
+            if segment.billed_seconds:
+                # Sent at once, so the device counts it even if the stream fails later.
+                billed += segment.billed_seconds
+                await websocket.send_json({"type": "usage", **_charge(provider, segment.billed_seconds)})
             text = clean_for_typing(segment.text)
             if not text:
                 continue
-            await websocket.send_json(
-                {
-                    "type": "transcript",
-                    "final": True,
-                    "seq": count,
-                    "text": text,
-                    "start_ms": segment.start_ms,
-                    "end_ms": segment.end_ms,
-                }
-            )
-            count += 1
+            if mode == "dictation":
+                held.append((text, segment.start_ms, segment.end_ms))
+            else:
+                await send_text(text, segment.start_ms, segment.end_ms)
+        await send_held()
         await websocket.send_json({"type": "done", "segments": count})
         await websocket.close(code=1000)
-        log.info("Stream done: %d phrase(s)", count)
+        log.info(
+            "Stream done: %d message(s) of text, cost %.4f %s",
+            count, provider.cost(billed), provider.currency or "(free)",
+        )
     except WebSocketDisconnect:
         log.warning("Client disconnected before the stream finished")
     except _StreamAbort as error:
         log.warning("Stream aborted: %s", error.message)
-        await _fail(websocket, error.code, error.message, 1008)
+        await fail(error.code, error.message, 1008)
     except STTError as error:
         log.exception("Stream transcription failed")
-        await _fail(websocket, "stt_failed", str(error), 1011)
+        await fail("stt_failed", str(error), 1011)
     except Exception:
         log.exception("Unexpected stream error")
-        await _fail(websocket, "internal_error", "Unexpected server error", 1011)
+        await fail("internal_error", "Unexpected server error", 1011)
 
 
 async def _fail(websocket: WebSocket, code: str, message: str, close_code: int) -> None:

@@ -7,9 +7,9 @@ constexpr const char *kInfoPath = "/api/v1/info";
 constexpr const char *kTranscribePath = "/api/v1/transcribe";
 }  // namespace
 
-bool SttClient::prepare(HTTPClient &http, const char *path) {
+bool SttClient::prepare(HTTPClient &http, const String &path, uint16_t timeoutMs) {
   http.setConnectTimeout(connectTimeoutMs_);
-  http.setTimeout(replyTimeoutMs_);
+  http.setTimeout(timeoutMs);
   http.setReuse(false);
 
   String url(serverUrl_);
@@ -25,7 +25,7 @@ bool SttClient::prepare(HTTPClient &http, const char *path) {
 
 bool SttClient::readReply(HTTPClient &http, int status, JsonDocument &reply) {
   if (status == HTTPC_ERROR_READ_TIMEOUT) {
-    LOGF("server", "ERROR: no reply within %u ms", replyTimeoutMs_);
+    LOGF("server", "ERROR: no reply in time");
     return false;
   }
   if (status <= 0) {
@@ -56,16 +56,27 @@ bool SttClient::readReply(HTTPClient &http, int status, JsonDocument &reply) {
   return true;
 }
 
-bool SttClient::checkServer() {
-  serverName_ = "";
+bool SttClient::checkServer(ServiceList &services) {
+  serverName_ = serviceName_ = currency_ = "";
   HTTPClient http;
-  if (!prepare(http, kInfoPath)) return false;
+  if (!prepare(http, kInfoPath, infoTimeoutMs_)) return false;
   JsonDocument reply;
   const bool ok = readReply(http, http.GET(), reply);
   if (ok) {
     serverName_ = reply["machine"] | "?";
+    serviceName_ = reply["stt"]["label"] | "";
+    currency_ = reply["stt"]["currency"] | "";
     LOGF("server", "reached %s on \"%s\", provider %s", serverUrl_, serverName_.c_str(),
          reply["stt"]["provider"] | "?");
+    services.clear();
+    services.setDefault(reply["stt"]["provider"] | "");
+    for (JsonObject choice : reply["stt"]["choices"].as<JsonArray>()) {
+      services.add(choice["id"] | "", choice["label"] | "", choice["currency"] | "");
+      LOGF("server", "offers %s", choice["id"] | "?");
+    }
+    if (services.missing()) {
+      LOGF("server", "WARNING: it does not offer the chosen service, %s", services.chosenId());
+    }
   }
   http.end();
   return ok;
@@ -75,7 +86,9 @@ bool SttClient::transcribeFile(AudioFileSource &source, String &text) {
   if (!source.open()) return false;
 
   HTTPClient http;
-  bool ok = prepare(http, kTranscribePath);
+  String path(kTranscribePath);
+  if (service_.length() > 0) path += "?provider=" + service_;
+  bool ok = prepare(http, path, replyTimeoutMs_);
   if (ok) {
     http.addHeader("Content-Type", source.contentType());
     const size_t size = source.size();
@@ -87,6 +100,9 @@ bool SttClient::transcribeFile(AudioFileSource &source, String &text) {
     JsonDocument reply;
     ok = readReply(http, status, reply);
     if (ok) {
+      if (usageHandler_) {
+        usageHandler_(reply["cost"]["currency"] | "", reply["cost"]["amount"] | 0.0);
+      }
       const char *transcript = reply["text"];
       if (transcript == nullptr) {
         LOGF("server", "ERROR: reply has no text field");

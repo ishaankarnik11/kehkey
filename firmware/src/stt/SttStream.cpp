@@ -45,8 +45,12 @@ bool SttStream::open() {
   socket_.setExtraHeaders(authorization.c_str());
 
   state_ = State::Connecting;
+  serviceRefused_ = modeRefused_ = false;
   waitingSince_ = millis();
-  socket_.begin(host.c_str(), port, kStreamPath, "");
+  String path(kStreamPath);
+  if (service_.length() > 0) path += "?provider=" + service_;
+  if (dictation_) path += String(service_.length() > 0 ? "&" : "?") + "mode=dictation";
+  socket_.begin(host.c_str(), port, path.c_str(), "");
   return true;
 }
 
@@ -123,10 +127,33 @@ void SttStream::onMessage(const uint8_t *payload, size_t length) {
   const char *type = message["type"] | "";
 
   if (strcmp(type, "ready") == 0 && state_ == State::Connecting) {
+    // A server from before services could be chosen would silently use its
+    // default, which might cost money. Refuse before any audio is sent.
+    if (service_.length() > 0 && service_ != (message["provider"] | "")) {
+      serviceRefused_ = true;
+      unreachable_ = false;
+      state_ = State::Failed;
+      LOGF("stream", "ERROR: the server ignored the chosen service. Restart the server");
+      return;
+    }
+    // An older server would send phrases while the recording still runs.
+    if (dictation_ && strcmp(message["mode"] | "", "dictation") != 0) {
+      modeRefused_ = true;
+      unreachable_ = false;
+      state_ = State::Failed;
+      LOGF("stream", "ERROR: the server does not offer dictation. Restart the server");
+      return;
+    }
     state_ = State::Ready;
     unreachable_ = false;
     serverName_ = message["machine"] | "?";
-    LOGF("stream", "server \"%s\" is ready", serverName_.c_str());
+    serviceName_ = message["service"] | "";
+    currency_ = message["currency"] | "";
+    LOGF("stream", "server \"%s\" is ready, service %s", serverName_.c_str(),
+         serviceName_.c_str());
+  } else if (strcmp(type, "usage") == 0) {
+    if (state_ == State::Finishing) waitingSince_ = millis();
+    if (usageHandler_) usageHandler_(message["currency"] | "", message["amount"] | 0.0);
   } else if (strcmp(type, "transcript") == 0) {
     if (state_ == State::Finishing) waitingSince_ = millis();
     const char *text = message["text"] | "";
@@ -135,6 +162,12 @@ void SttStream::onMessage(const uint8_t *payload, size_t length) {
     state_ = State::Done;
   } else if (strcmp(type, "error") == 0) {
     LOGF("stream", "server error %s: %s", message["code"] | "?", message["message"] | "?");
+    if (strcmp(message["code"] | "", "unknown_provider") == 0) {
+      serviceRefused_ = true;
+      unreachable_ = false;
+      state_ = State::Failed;  // the server answered, so it is not unreachable
+      return;
+    }
     fail("the server reported an error");
   }
 }

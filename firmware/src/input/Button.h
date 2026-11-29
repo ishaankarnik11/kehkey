@@ -3,7 +3,7 @@
 
 #include <Arduino.h>
 
-enum class ButtonEvent { None, Pressed, Released };
+#include "input/ButtonEvent.h"
 
 class Button {
  public:

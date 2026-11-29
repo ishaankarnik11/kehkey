@@ -26,6 +26,10 @@ class SegmentedProvider(STTProvider):
     async def transcribe_pcm(self, pcm: bytes) -> str:
         """Transcribe one clip in the stream's PCM format."""
 
+    def billed_seconds(self, pcm: bytes) -> int:
+        """Seconds of audio charged for sending this clip."""
+        return 0
+
     def new_segmenter(self) -> SpeechSegmenter:
         s = self._settings
         # Each stream needs its own detector because it keeps state.
@@ -61,8 +65,9 @@ class SegmentedProvider(STTProvider):
                 if isinstance(item, Exception):
                     raise item
                 text = await self.transcribe_pcm(item.pcm)
-                if text:
-                    yield Segment(text=text, start_ms=item.start_ms, end_ms=item.end_ms)
+                billed = self.billed_seconds(item.pcm)
+                if text or billed:
+                    yield Segment(text, item.start_ms, item.end_ms, billed)
         finally:
             collector.cancel()
             await asyncio.gather(collector, return_exceptions=True)

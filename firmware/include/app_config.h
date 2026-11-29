@@ -6,6 +6,12 @@
 
 #define PRODUCT_NAME "Kehkey"
 
+// Which microphone is wired: 0 for the analog MAX4466, 1 for the digital
+// INMP441 (I2S). Their pins are in board_pins.h.
+#ifndef MIC_IS_DIGITAL
+#define MIC_IS_DIGITAL 0
+#endif
+
 namespace config {
 
 // BLE identity shown on the paired device.
@@ -27,6 +33,15 @@ constexpr uint32_t kPauseAfterSpaceMs = 50;
 constexpr bool kDisplayEnabled = true;
 constexpr bool kDisplayRotate180 = true;  // how the display is mounted
 constexpr uint32_t kDisplayRefreshMs = 250;
+constexpr uint32_t kDisplayPageMs = 5000;  // how long each of the two screens shows
+
+// Saved Bluetooth devices.
+constexpr uint32_t kPairingTimeoutMs = 120000;     // pairing mode from the menu
+constexpr uint32_t kBleSecurityTimeoutMs = 30000;  // to finish pairing once connected
+
+// Menu (needs the display).
+constexpr uint32_t kLongPressMs = 800;       // holding the menu button goes back
+constexpr uint32_t kMenuTimeoutMs = 15000;   // closes without input
 
 // How often free memory is logged while idle.
 constexpr uint32_t kHeapLogIntervalMs = 30000;
@@ -41,12 +56,21 @@ constexpr Mode kMode = Mode::Microphone;
 
 // Microphone.
 constexpr size_t kMicBufferBytes = 64 * 1024;  // about 2 s, for network stalls
-constexpr float kMicGain = 1.0f;               // prefer the knob on the module
-constexpr uint32_t kMicTailMs = 200;           // recorded after release
-// Removes radio spikes from the analog mic (see audio/SpikeFilter.h). Set the
-// factor to 0 to turn it off, for example with a digital mic.
+// Analog mic: software gain (prefer the knob on the module).
+constexpr float kAnalogMicGain = 1.0f;
+// Analog mic: removes radio spikes (see audio/SpikeFilter.h). A factor of 0
+// turns it off.
 constexpr float kMicSpikeFactor = 3.0f;
-constexpr int kMicSpikeFloor = 2500;           // out of 32768
+constexpr int kMicSpikeFloor = 2500;  // out of 32768
+// Digital mic: multiplies its signal, which is quiet for normal speech. Lower
+// it if the log reports clipping; raise it if levels stay below about -35 dB
+// while speaking.
+constexpr float kDigitalMicGain = 8.0f;
+constexpr uint32_t kMicTailMs = 200;           // recorded after release
+
+// Dictation mode (press to start, press to stop) stops by itself after this, so
+// a forgotten recording does not run, and cost, for ever.
+constexpr uint32_t kMaxDictationMs = 180000;
 
 // Phase 3: the recording that is streamed at real-time speed.
 constexpr const char *kStreamFilePath = "/sample.wav";
@@ -66,6 +90,8 @@ constexpr bool kAddTrailingSpace = true;
 constexpr uint32_t kWifiRetryMs = 15000;
 constexpr uint16_t kHttpConnectTimeoutMs = 5000;
 constexpr uint16_t kHttpReplyTimeoutMs = 30000;
+// The start-up check and the service list are small and quick.
+constexpr uint16_t kHttpInfoTimeoutMs = 5000;
 // Larger server replies are refused to protect memory.
 constexpr int kMaxReplyBytes = 8192;
 

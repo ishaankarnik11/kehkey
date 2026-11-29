@@ -25,7 +25,13 @@ def _wav(pcm: bytes) -> bytes:
 
 class SarvamProvider(CloudProvider):
     name = "sarvam"
+    label = "Sarvam"
+    currency = "INR"
     max_clip_seconds = 29.0  # the endpoint accepts at most 30 s
+
+    @property
+    def price_per_hour(self) -> float:
+        return self._settings.sarvam_price_per_hour
 
     def __init__(self, settings: Settings, transport: httpx.AsyncBaseTransport | None = None) -> None:
         super().__init__(

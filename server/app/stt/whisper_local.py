@@ -18,6 +18,7 @@ log = logging.getLogger(__name__)
 
 class WhisperLocalProvider(SegmentedProvider):
     name = "whisper_local"
+    label = "Whisper PC"
 
     def __init__(self, settings: Settings) -> None:
         super().__init__(settings)

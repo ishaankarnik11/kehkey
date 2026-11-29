@@ -7,21 +7,27 @@ namespace pins {
 
 // The talk button: wired between this pin and GND, active low, using the
 // internal pull-up. Do not use a strapping pin (GPIO0, 2, 5, 12 or 15).
-// The onboard BOOT button (GPIO0) is now only used to upload firmware.
+// While the menu is open it moves to the next item instead of recording.
 constexpr uint8_t kButton = 27;
+
+// The menu button: opens the menu, selects, and (held) goes back. This is the
+// onboard BOOT button, read like any button once the board is running. Holding
+// it during reset still enters the bootloader.
+constexpr uint8_t kMenuButton = 0;
 
 // OLED display on I2C.
 constexpr uint8_t kOledSda = 32;
 constexpr uint8_t kOledScl = 13;
 
-// MAX4466 analog microphone output. Must be an ADC1 pin (GPIO32 to GPIO39):
-// the other ADC cannot be used while Wi-Fi is on. GND goes to GND. See
-// docs/wiring-max4466.png.
+// MAX4466 analog microphone output (MIC_IS_DIGITAL 0). Must be an ADC1 pin
+// (GPIO32 to GPIO39): the other ADC cannot be used while Wi-Fi is on. VCC goes
+// to 3V3 (never VIN, 5 V) and GND to GND. See docs/wiring-current.png.
 constexpr uint8_t kMicOut = 34;
 
-// The microphone's VCC is wired to the 3V3 pin: -1. If 3V3 cannot be reached,
-// the mic draws so little that a GPIO can power it: give that pin number here.
-// Never wire VCC to VIN (5 V).
-constexpr int kMicPower = -1;
+// INMP441 digital microphone (MIC_IS_DIGITAL 1). L/R goes to GND, VDD to 3V3 (never VIN, 5 V).
+// See docs/wiring-inmp441.png.
+constexpr uint8_t kMicSck = 26;
+constexpr uint8_t kMicWs = 25;
+constexpr uint8_t kMicSd = 33;  // has a pull-down resistor, which the data line needs
 
 }  // namespace pins

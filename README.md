@@ -116,8 +116,8 @@ cd C:\kehkey\server
 | Button, diagonal leg | GND |
 
 On a single breadboard the board leaves free holes on one side only. There,
-3V3 reaches a spare column through a jumper under the board, and the mic's GND
-column is the shared ground. Pins are defined in
+3V3 reaches a spare column through a jumper under the board, and the blue rail
+is the shared ground. Pins are defined in
 `firmware/include/board_pins.h`. Single-part diagrams:
 [microphone](docs/wiring-max4466.png), [display](docs/wiring-oled.png).
 
@@ -161,10 +161,19 @@ powershell -ExecutionPolicy Bypass -File C:\kehkey\firmware\tools\write_secrets.
 ### Button behaviour
 
 The talk button is an external push button between **GPIO27** and GND
-([wiring](#wiring)). BOOT is only used for uploading.
+([wiring](#wiring)). Once the board is running, its **BOOT** button works the
+[menu](#menu).
 
-Hold the button and speak: audio is streamed while it is held, and each phrase
-is typed at the next pause. Release it to finish.
+**Menu → Mode** chooses how to talk; the choice is remembered.
+
+| Mode | Talk button | When text is typed |
+| --- | --- | --- |
+| Hold to talk | Hold and speak, release to finish | Each phrase, at the next pause |
+| Dictation | Press once, speak, press again | The whole text, after the second press |
+
+A dictation stops by itself after 3 minutes (`kMaxDictationMs`). Typing a long
+block takes a while: about 37 characters a second. If the connection to the
+server is lost during a dictation, its text is lost with it.
 
 `kMode` in `firmware/include/app_config.h` selects the earlier behaviours:
 `StreamFile` (press and release streams `data/sample.wav`) or `UploadFile`
@@ -173,19 +182,73 @@ is typed at the next pause. Release it to finish.
 ### Status display
 
 Optional SSD1306-compatible 128x64 I2C OLED: SDA to **GPIO32**, SCL to
-**GPIO13**, VCC to 3V3, GND to GND ([diagram](docs/wiring-oled.png)). It shows
-the state (READY, LISTEN, WAIT, TYPING, NO WIFI, NO HOST, NOSERVER), the Wi-Fi
-name and IP address, the Bluetooth name, the paired device, the computer
-transcribing, and the latest problem. Set `kDisplayEnabled` in
-`firmware/include/app_config.h` to turn it off.
+**GPIO13**, VCC to 3V3, GND to GND ([diagram](docs/wiring-oled.png)). The state
+(READY, LISTEN, WAIT, TYPING, NO WIFI, NO HOST, NOSERVER) and the latest
+problem are always visible. Between them two screens alternate every 5 s:
+
+1. Wi-Fi name, IP address, Bluetooth name, paired device.
+2. Speech-to-text service, the computer running the server, and the cost since
+   the board started.
+
+The cost is the server's estimate from list prices (`APP_SARVAM_PRICE_PER_HOUR`
+in rupees, `APP_ELEVENLABS_PRICE_PER_HOUR` in dollars), each phrase rounded up
+to a whole second, before taxes. It restarts from zero whenever the board does.
+Check the service's own dashboard for the real bill.
+
+`kDisplayEnabled` and `kDisplayPageMs` are in
+`firmware/include/app_config.h`.
+
+### Menu
+
+Needs the display. It will not open during a recording.
+
+| Button | Menu closed | Menu open |
+| --- | --- | --- |
+| BOOT, short press | Opens the menu | Chooses the item; in a view, goes back |
+| BOOT, hold (0.8 s) | Nothing | Goes back one level |
+| Talk | Records | Moves to the next item or page |
+
+Items: **Info** (the two status screens, turned by hand),
+[**Bluetooth**](#saved-bluetooth-devices),
+[**Service**](#choosing-the-speech-to-text-service),
+[**Mode**](#button-behaviour) and **Exit**. The menu closes after
+15 s without input, except in pairing mode. Do not press **EN**: it restarts the
+board.
+
+### Saved Bluetooth devices
+
+The board remembers **three** devices. Only the chosen one can connect, and text
+is typed only into it.
+
+| Bluetooth menu line | What it does |
+| --- | --- |
+| A device name (`*` = chosen) | Switches to that device |
+| Pair new | Pairing mode for 2 minutes: add `Kehkey` in the new device's Bluetooth settings |
+| Forget | Removes a saved device, after asking. Also remove `Kehkey` on that device |
+
+- With no saved device at all, pairing mode is on by itself.
+- `Kehkey` is offered in a device's "add device" list only in pairing mode.
+- With three saved, forget one before pairing another.
+- The board cannot make a device connect. The chosen one has to be nearby with
+  Bluetooth on; some may need a tap on `Kehkey` in their Bluetooth settings.
+- Each of the three places has its own Bluetooth address, so a device sees only
+  the place it was paired with. A forgotten place gets a new address.
+- A pairing made before this feature is kept: that device takes the first place
+  when it next connects. If several were paired, the first to connect is kept;
+  remove `Kehkey` on the others and pair them from the menu.
 
 ### Microphone
 
-A MAX4466 analog module: VCC to 3V3, GND to GND, OUT to GPIO34
+In use: a MAX4466 analog module: VCC to 3V3, GND to GND, OUT to GPIO34
 ([diagram](docs/wiring-max4466.png)). It picks up the ESP32's radio
 interference, which a firmware filter only partly removes, so speak **2-3 cm**
 from it, with the gain knob at its minimum (fully anticlockwise on the tested
-module). A digital I2S mic (INMP441) is the planned replacement.
+module).
+
+An INMP441 digital (I2S) mic is also supported (`MIC_IS_DIGITAL 1` in
+`firmware/include/app_config.h`; [diagram](docs/wiring-inmp441.png), but with SD
+on GPIO33). It has not yet worked on this board: the tested module was probably
+damaged by cleaning spray. Never spray a MEMS microphone.
 
 To keep a copy of what the mic sends (stays on your computer), start the server
 with the environment variable `APP_SAVE_STREAM_AUDIO=true`; files go to
@@ -208,8 +271,10 @@ The board has room for about 25 seconds of WAV audio.
 
 Never hold BOOT while resetting or plugging in: that starts the bootloader.
 
-If pairing misbehaves: remove Kehkey on the host, run `pio run -t erase`, then
-upload and pair again. (Erase also removes uploaded files.)
+If pairing misbehaves: forget the device in the menu and remove Kehkey on it,
+then pair again. As a last resort remove it on every device, run
+`pio run -t erase`, then upload and pair again. (Erase also removes uploaded
+files.)
 
 ## Choosing the speech-to-text service
 
@@ -227,7 +292,18 @@ cd C:\kehkey\server
 .venv\Scripts\python.exe -m app --provider sarvam
 ```
 
-The device needs no change. With a cloud service, your speech is sent to that
+### From the device
+
+**Menu → Service** lists the services the server offers (`APP_STT_CHOICES`,
+default `sarvam,whisper_local`; a cloud service without its key is left out).
+Pick one: the device remembers it and names it with every recording. The list is
+fetched when the menu opens. API keys stay on the server.
+
+Until something is picked on the device, `APP_STT_PROVIDER` (or `--provider`) is
+used. If the chosen service is no longer offered, the screen says
+`service missing` and nothing is sent to another one.
+
+The device needs no change when the server's default changes. With a cloud service, your speech is sent to that
 company and may use paid credits. Speech is still split at pauses on this
 computer, and silence is not sent.
 

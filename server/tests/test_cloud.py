@@ -196,7 +196,33 @@ def test_stream_sends_each_phrase_and_drops_empty_text():
 
         return [s async for s in provider.transcribe_stream(audio())]
 
-    (segment,) = asyncio.run(collect())
-    assert (segment.text, segment.start_ms) == ("one", 0)
+    first, second = asyncio.run(collect())
+    assert (first.text, first.start_ms) == ("one", 0)
+    # No words, but the service still charges for it.
+    assert (second.text, second.billed_seconds) == ("", 1)
     assert len(service.requests) == 2
     assert issubclass(ElevenLabsProvider, CloudProvider)
+
+
+@pytest.mark.parametrize(
+    "kind, currency, per_hour", [(SarvamProvider, "INR", 29.4), (ElevenLabsProvider, "USD", 0.20)]
+)
+def test_cost_estimate(kind, currency, per_hour):
+    provider, _ = make(kind)
+    assert provider.currency == currency
+    assert provider.billed_seconds(PCM) == 1
+    assert provider.billed_seconds(PCM + PCM[:2]) == 2  # rounded up
+    assert provider.cost(3600) == pytest.approx(per_hour)
+
+
+def test_clip_too_short_to_send_costs_nothing():
+    provider, _ = make(ElevenLabsProvider)
+    assert provider.billed_seconds(PCM[:1000]) == 0
+
+
+def test_file_cost_covers_every_clip(tmp_path):
+    replies = [httpx.Response(200, json={"transcript": "a"})]
+    provider, _ = make(SarvamProvider, *replies)
+    provider.new_segmenter = lambda: FakePhrases([AudioSegment(PCM, 0, 1000)])
+    result = asyncio.run(provider.transcribe_file(write_wav(tmp_path / "a.wav", 5)))
+    assert result.billed_seconds == 5

@@ -185,11 +185,11 @@ What this means for the POC
 
 ## Progress
 
-Current phase: **waiting for the digital mic (phase 7)**. Phases 5 (external
+Current phase: **phase 7 on hold (replacement digital mic), using the old mic**. Phases 5 (external
 button) and 6 (display) are complete. Phase 8 (battery) is deferred. Cloud speech-to-text is working with Sarvam (all 2026-11-29; see the
 Phase notes below). **Phase 4 is closed** by the owner (2026-11-29, "there is nothing to do
 in phase 4"), with the limitation that the MAX4466 needs very close speech.
-**Nothing after Phase 3 is committed yet.** **Phase 3 is complete**: confirmed
+**Phase 10 (dictation mode) confirmed on the board**; the menu, saved devices, service choice, dictation and cost display were committed and pushed on branch `stt-choice` on 2026-11-29 (not merged). Next: the LLM refiner for dictation. Phases 0-6 are on `main`. **Phase 3 is complete**: confirmed
 on the real board by the owner on 2026-11-28 ("Phase 3 OK"). Phase 0 was
 confirmed by the owner on
 2026-11-28 ("works"). **Phase 1 is complete**: confirmed on the real board by
@@ -413,6 +413,85 @@ rules apply: one phase at a time, propose wiring first, owner tests.
 Breadboard: only the VIN/D34 side has free holes. Plan: 3V3 jumper to the red
 rail, GND to the blue rail; never VIN on the red rail.
 
+### Requested 2026-11-29: menu first, then more modes
+- Need: a menu system with more inputs; a Bluetooth pairing mode; a way to
+  choose a host other than the last one; more than one listening mode.
+- Owner has spare buttons, a potentiometer (no clicks) and an IR sensor with
+  remote. **Owner chose BOOT plus the fitted talk button**, no new wiring
+  (two external buttons, D14 and D33, remain an option later; INMP441 `SD`
+  would then move from D33 to D35).
+- **Menu step A** (branch `menu`, made on top of the uncommitted
+  `display-cost` work; **not committed, not tested on the board**): BOOT short
+  press opens/selects, hold 0.8 s goes back, talk button moves while open;
+  15 s timeout; items Info, Bluetooth (placeholder), Exit. `menu/Menu` and
+  `input/PressGesture` are plain C++ and passed tests run on this PC (zig).
+  Firmware builds (static RAM 62,540; flash about 1.30 MB). Watch on the board
+  for the menu opening by itself when a serial monitor opens or closes (BOOT
+  shares GPIO0 with the USB auto-reset circuit).
+- The owner reached the Bluetooth placeholder on the board (2026-11-29), so
+  the menu opens and moves there; the full step A checks were not reported.
+- **Menu step B** (same branch, **compiles, not tested on the board**): three
+  saved devices (owner's choice). `ble/HostList` (plain C++, tested on this PC)
+  and `ble/HostManager`. **Each slot has its own Bluetooth address** (slot 1
+  the built-in one until forgotten), so only the chosen host connects; others
+  are refused and their bonds deleted. Pairing only from the menu (2 min), or
+  by itself when nothing is saved. An earlier bond takes slot 1 when that host
+  first reconnects. Build flags: 4 bonds, 16 CCCDs (confirmed in the binary).
+  Static RAM about 63,300. Verify on the board: upgrade keeps the PC; pairing a
+  second host at a random address (Windows, Android, iPhone); switching back
+  and forth; reconnecting phones that use private addresses; forget; restart;
+  heap.
+- Step B board test (2026-11-29, owner): after switching from the tablet back
+  to the computer, the computer kept connecting and disconnecting. **Cause found
+  in the code and library:** for a reconnecting host the library reports
+  encryption before `onConnect`, and `onConnect` cleared that, so the host was
+  never accepted. Also, advertising could be restarted while a link was being
+  set up. Both fixed (compiles, **not yet on the board**). **Unexplained:** with
+  no connection, advertising was restarted every second (the library said it
+  was not running); logging added, plus `CONFIG_NIMBLE_CPP_LOG_LEVEL=2`
+  (temporary, remove after). `read_serial.py --no-reset` output had garbled and
+  repeated blocks in this session; prefer `pio device monitor`.
+- Board log of that fix (build 07:55:51, `device-monitor-261129-075832.log`):
+  no more once-a-second restarts; only the tablet saved (slot 2), the PC no
+  longer saved (cause not known). Owner saw two "Kehkey" entries in Windows
+  "Add a device": the board was discoverable on a saved slot's address too.
+  Now discoverable only in pairing mode (compiles, **not on the board**; verify
+  saved hosts still reconnect).
+- **Open fault** (log `device-monitor-261129-080331.log`): PC pairs into slot 3
+  and types; after switching to the tablet and back, the PC connects and drops
+  (reason 0x213) about every 3 s, before encryption. The tablet reconnects (one
+  failed attempt first). Suspected, unproven: the board refuses the PC's key
+  request (NimBLE sends no event when it does) because of state held in memory,
+  or the stored key is gone. Next test: choose the PC, press EN, watch.
+  - Result: after EN the PC was **missing from the saved list** (not forgotten
+    from the menu), so its stored key was gone and the slot was pruned. In the
+    library, running out of room for any pairing record (including "address
+    records") silently deletes the oldest pairing; it also seems to skip writing
+    updated records to flash. Neither is proven to be the cause.
+  - Change (builds, **not on the board**): bond capacity 8; logs "store" lines
+    (stored addresses and record counts on every change, whether a key exists
+    for each new link, and storage-full events). Next: remove Kehkey on the PC,
+    pair, switch to the tablet and back, read the log.
+  - **Root cause found** (log `device-monitor-261129-081515.log` and library):
+    after each new pairing, "no room for a record of type 8" (CSFC), then only
+    that device's key remained. `MYNEWT_VAL_BLE_STORE_MAX_CSFCS` defaults to
+    `CONFIG_BT_NIMBLE_MAX_CONNECTIONS` (ours: 1), and overflow unpairs another
+    device. Fixed with `-DMYNEWT_VAL_BLE_STORE_MAX_CSFCS=8` (confirmed in the
+    binary). When adding NimBLE limits, check every store capacity against the
+    number of saved devices.
+  - **Switching confirmed on the board** (owner, 2026-11-29, "switching devices
+    is working now"; build 08:21:16, log `device-monitor-261129-082413.log`):
+    PC and tablet both keep their keys; 5 switches, each encrypted again in
+    about 1-2 s; no storage warnings. **Lowest heap 33,384** (was about 45,000
+    before the screen and saved devices; matters for TLS later). Not yet
+    reported: devices still listed after EN, a third device, pairing mode
+    timeout. Still to remove before commit or soon after: the temporary
+    `CONFIG_NIMBLE_CPP_LOG_LEVEL` flag (the "store" log lines may stay).
+- **Distant phase:** a separate dictation mode with "push and release" capture
+  (understood as press to start, press again to stop; to be confirmed),
+  possibly using Sarvam Dictate (`/v2/dictate`, cleaned text plus vocabulary;
+  ₹0.50 per minute, silence included; never tried).
+
 ### Status
 - [x] Server: health, info, file and streaming endpoints, token, provider
       interface. 43 tests pass, including the real model (synthetic voice).
@@ -509,15 +588,216 @@ rail, GND to the blue rail; never VIN on the red rail.
     even on the MAX4466. After the suggestion of `APP_VAD_MIN_SILENCE_MS=900`
     they reported "works". Not yet saved in `.env`. Offered, not built: Sarvam
     `keyterms` for words such as mic, ESP32, Kehkey.
+- Service and cost on the screen (branch `display-cost`, 2026-11-29, **not
+  committed, not tested on the board**): server sends `service`, `currency` and
+  `usage` messages (API.md); `CostMeter` totals them since the board started;
+  the screen alternates two pages every 5 s (the owner first said 2 s, then
+  asked for 5 s). 76 server tests pass; firmware
+  builds (static RAM 62,484). The owner's server must be restarted to use it.
 - Wiring diagrams: `docs/wiring-current.png` (everything as wired, keep it up to
   date when wiring changes), plus the mic and display diagrams. The earlier
   button diagram was removed because it showed a ground rail that was not used.
 - Bluetooth headset as the mic (asked 2026-11-29): not practical here. It
   needs Bluetooth Classic HFP, which NimBLE lacks; Bluedroid costs much more
   RAM; the ESP32-S3 has no Classic Bluetooth.
-- Phase 7 waits for the mic (confirm the model). Ground plan then: black wire
+- **Mic arrived 2026-11-29**; owner reported "wired" (module name not
+  confirmed). Pins: SCK D26, WS D25, **SD D35**, L/R GND, VDD 3V3 (D33 free).
+  `docs/wiring-current.png` now shows this.
+- **Phase 7 code** (`audio/I2sMic`, 32-bit stereo I2S at 16 kHz, picks the
+  slot with signal, `kMicGain` 8): builds (static RAM 63,580), **not yet on the
+  board**. `AnalogMic` and `SpikeFilter` are unused but kept. Check on the
+  board: slot levels, background, 16,000 samples per second, speech level and
+  clipping, dictation at a normal distance, lowest heap.
+- First board check (log `device-monitor-261129-094000.log`, build 09:36:07):
+  I2S runs (16,007 samples per second) but **both slots 100% zeros**: nothing
+  arrives on SD. Cause not yet known (wiring, soldering, power or code).
+  Lowest heap 47,764 before any recording or pairing.
+- After the owner redid the wiring (WS had been on D34): slot 0 has data, slot
+  1 zero, 16,007 samples per second, but the saved audio
+  (`server/testdata/streams/`, 09:46-09:47) is **flat noise at -30 dB with
+  downward spikes and no visible speech** (about 40 dB louder than an INMP441
+  should be); nothing transcribed. Next: tap/blow/close-speech test and photos
+  of the mic to confirm the model (an SPH0645, for one, needs different I2S
+  timing).
+  - Tap and close-speech test: no response in any frequency band. Owner says
+    the mic header is soldered. With the SD wire removed from D35: all zeros,
+    so the noise arrives through that wire. Next: mic GND (and L/R) straight to
+    the ESP32 GND column, VDD to the 3V3 column, SD reconnected; compare the
+    background (a working mic here should be below about -50 dB).
+  - Mic GND and L/R moved straight to the ESP32 GND column (log
+    `device-monitor-261129-100719.log`): background -75 dB, but the saved audio
+    is exactly 0 between positive spikes (89% zeros away from spikes), so no
+    sound is arriving; the earlier "reacts to sound" was wrong. Added temporary
+    raw per-slot logging (`I2sMic::reportRaw`); remove it once the mic works.
+  - Raw logging (log `device-monitor-261129-101152.log`): slot 0 mostly tiny
+    values (words such as 0x00000200, 0xFFFFFE00; a working mic should show
+    hundreds), spikes up to about 150,000 (24-bit units) mostly while
+    recording; slot 1 zero, sometimes with its last bit set (possible one-bit
+    misalignment, unproven). Suspects: mic or its power, then I2S settings.
+    Still needed: photos (model, joints, sound port), voltage at the mic, or a
+    second mic. `AnalogMic` (MAX4466 on D34) remains a fallback.
+  - Owner showed the shop listing: round INMP441 module (RoboCraze). `I2sMic`
+    settings checked against datasheet DS-INMP441-00 rev 1.1 (CERN copy): I2S
+    24-bit, 64 clocks per frame, SCK 1.024 MHz (0.5-3.2), L/R low = left, 3V3,
+    wake-up zeros 2^18 clocks: **all match**. Bottom-port mic (sound hole on the
+    side away from the metal can). A working one has about -87 dBFS noise; ours
+    mostly reads far below that.
+  - After the owner redid all wiring again: same mic data, and **the display is
+    no longer found** (it was in every earlier log that day, so the wiring
+    changed: check its power, ground, D32, D13). Built, not uploaded: a
+    temporary start-up `I2sMic::selfTest` (I2S and MSB formats, data line held
+    up and down; a mic driving the line gives the same data both ways), with
+    **SD moved to D33** (it has pull resistors; D35 does not). Update the wiring
+    pictures once settled.
+  - Mic and its wiring removed by the owner; display still blank (10:49).
+    Self test with nothing on D33 followed the pull resistor, as it should.
+    Added StatusScreen::diagnose (line pull-ups, swapped wires); built.
+  - Self test with the mic reconnected (log `device-monitor-261129-105456.log`,
+    SD on D33): the mic drives slot 0 and releases slot 1, so wiring is good.
+    The ESP32 driver's `STAND_I2S` mode read **one bit late** (bit 8 always 0,
+    values doubled); now `STAND_MSB`. Even so, the start-up data decays smoothly
+    with almost no noise, far below a healthy mic: **faulty mic likely, not
+    proven**. Self test removed.
+  - The screen was not found at power-on (only after a later reset): it is now
+    probed for 1.5 s and retried every 5 s. Both changes **not yet on the
+    board**.
+  - With `STAND_MSB` on the board (build 10:57:07, log
+    `device-monitor-261129-110229.log`): bit 8 now toggles, but **still no
+    speech** (18.8 s recording, spikes and stretches of digital silence).
+    Recommendation to the owner: replace the INMP441; the MAX4466 is the
+    fallback. In the same recording the network stalled (longest send 6.3 s,
+    8.5 s of audio lost). Open: the owner saw the screen stay on STARTING after
+    replugging; after a reset by the monitor the board ran normally.
+  - **Board does not start when plugged into the PC** (2026-11-29 11:06): screen
+    off, no Bluetooth, no ping; opening COM3 (even `read_serial.py --no-reset`)
+    restarted it and it ran normally. Cause not known. Suspect: DTR/RTS handling
+    on the PC (CP210x driver "with Serial Enumeration") or a power-on problem.
+    Next: press EN after plugging in; power it from a charger.
+  - On the PC: no screen on plug-in or after EN. **On a charger it starts**, so
+    power is fine. The COM3 driver (silabser 6.7.6) has the `serenum` upper
+    filter (Serial Enumeration package), the likely culprit, unconfirmed. Asked
+    the owner to turn the serial enumerator off in Device Manager, or install
+    the driver without Serial Enumeration, and retest.
+  - **Likely cause (owner, 2026-11-29 about 11:30): the INMP441 was sprayed
+    with contact cleaner** after soldering, both before first use and today.
+    The datasheet forbids water in the port and blow-off cleaning. After today's
+    resoldering and spray: both slots all zeros. Expect to need a new mic; keep
+    the sound hole covered while soldering and never spray it. With the new one,
+    re-check the I2S format (`STAND_MSB` was chosen from this possibly damaged
+    mic), then remove `I2sMic::reportRaw` and the temporary NimBLE log flag.
+- **Back on the MAX4466 for now** (owner, 2026-11-29): `MIC_IS_DIGITAL 0` in
+  `app_config.h` (1 selects `I2sMic` when a new INMP441 arrives). OUT D34; gain
+  knob fully anticlockwise (owner). `docs/wiring-current.png` updated. Builds
+  (static RAM 64,692), **not yet on the board**; also carries the screen
+  start-up retry. Expect close speech (2-3 cm) only.
+  - First board test back on the MAX4466 (log `device-monitor-261129-151820.log`):
+    rest 1822, **background -15 dB** (was -24 to -28), speech clips, no text
+    (server detected no speech). Offline, local Whisper still hears words, so
+    voice is present under strong low-frequency noise (67 Hz, the BLE interval)
+    and broadband noise; high-pass filtering alone did not make the detector
+    fire. Asked the owner to try the gain knob at the other end and compare the
+    start-up check.
+  - **Working again on the MAX4466** (owner, 2026-11-29 15:59, "working"; log
+    `device-monitor-261129-155545.log`): a broken or misplaced OUT jumper was
+    found (D34 to 3V3 test: 185 before, 4094 with a new wire). Rest 1872,
+    background -28 dB; 5 and 3 phrases typed over 27.7 s and 20.2 s, nothing
+    lost, lowest heap 36,148, screen found. Owner dictated that it is **not
+    usable: they have to shout**. Check the start-up "rest level" (about 1900)
+    first when the mic misbehaves. Replacement INMP441 still needed.
+  - 2026-11-29 about 16:00: owner wants to try the INMP441 again, MAX4466 left
+    connected on D34. Set `MIC_IS_DIGITAL 1` and built (SCK D26, WS D25, SD
+    D33). Set it back to 0 to return to the old mic.
+  - INMP441 retry on the board (log `device-monitor-261129-162143.log`): the
+    start-up settling appears, then **raw values only -3 to 1** (a working mic
+    shows hundreds), background -90 dB. Still dead.
+  - Owner asked to check the internet. Published examples use 32-bit,
+    ONLY_LEFT, STAND_I2S, sample >> 8 (randomnerdtutorials, on an S3); forum
+    reports of silence are mostly unresolved, soldering the usual suspect. Added
+    a temporary standalone test: `pio run -e mictest -t upload`
+    (`firmware/tools/mictest`), four settings in turn, no radio or screen.
+    Remove it and the `mictest` env once the mic question is settled.
+  - **Standalone test result** (log `device-monitor-261129-162747.log`): "left"
+    reads zeros; "right" reads the mic's slot (ESP32 driver naming), where the
+    values are an **exactly repeating pattern within -6..2**, identical between
+    passes, unchanged by speech, in both formats. **The INMP441 is dead**; code
+    and ESP32 model ruled out as far as this test can. Use `mictest` on the
+    replacement first: expect a "noise" figure of tens or more, rising with
+    speech. Back to `MIC_IS_DIGITAL 0` (built, awaiting upload).
+- Phase 7 plan. Ground plan: black wire
   from ESP GND to the blue rail, and mic GND, L/R, button and display ground
   from the rail; 3V3 jumper column for display VCC and mic VDD.
+
+### Phase 9: speech-to-text service chosen on the board (2026-11-29)
+Branch `stt-choice` (made from `menu` with everything still uncommitted).
+**Built, not on the board.** Requested: pick Sarvam or local Whisper in the
+board's settings; API keys stay on the server.
+- Server: `stt/choices.py`; `APP_STT_CHOICES` (default
+  `sarvam,whisper_local`); `/info` lists `stt.choices`; both transcribe
+  endpoints take `?provider=<id>`; `unknown_provider` if not offered; `ready`
+  names the provider. All offered services load at start. 78 tests pass; checked
+  end to end on this PC (default Sarvam, asked for local Whisper; Sarvam not
+  called).
+- Board: menu item Service; `stt/ServiceList` (plain C++, tested on this PC),
+  `stt/ServiceStore` (flash). The list is refreshed when the menu opens (blocks
+  up to about 10 s if the server is silent). A chosen service is never silently
+  replaced: a server that ignores or lacks it gives `service missing`.
+  Static RAM 64,908; `MIC_IS_DIGITAL 0`.
+- The owner's server must be restarted for this.
+
+### Next phase: LLM refiner layer (brainstorm only, 2026-11-29; no code yet)
+Owner wants raw transcripts cleaned into what was meant (spoken email
+addresses, numbered lists with Enter, "comma" as ",", and similar). Local
+Ollama first, an API later.
+- This PC: Ollama 0.40.19, `qwen3:8b` and `qwen3:14b`, both fully on the GPU.
+  One quick run, draft prompt: typical 0.25 s / 0.40 s per sentence (first load
+  6.6 / 9.6 s). Both fine on spoken punctuation, a literal "comma", and a
+  self-correction; neither numbered a list; run-together email failed in both;
+  **`qwen3:14b` obeyed "write a poem"** (guards are required).
+- Proposed, awaiting the owner: server-side refiner interface (rules + LLM +
+  checks, fall back to the unrefined text), refine the whole recording on
+  release as a mode next to live typing, Shift+Enter for new lines, a private
+  git-ignored dictionary, and an example set to measure before choosing.
+
+- Owner proposed several focused prompts in LangGraph; searched 2026-11-29.
+  LangGraph docs: chaining and routing can help, at the cost of extra calls;
+  the framework itself claims no accuracy gain. Found S1-mini (Superwhisper,
+  0.6B, from Qwen3-0.6B, 462 MB GGUF, runs in Ollama, English, custom licence)
+  made for dictation cleanup: a candidate, untested. Suggested a three-way
+  comparison on the owner's examples (one better prompt, a LangGraph graph with
+  a code router, S1-mini); awaiting approval and examples.
+
+### Phase 10: dictation mode (2026-11-29, same branch `stt-choice`)
+Owner: press, release, speak, press; one block of text; the LLM will work only
+in this mode and gets the full text; levels later. **Built, not on the board.**
+- Board: menu Mode (Hold to talk / Dictation, `modes/ModeStore` keeps it); in
+  dictation the second press stops; limit 3 minutes; screen "press: stop m:ss".
+  A server without dictation gives "restart server". Static RAM 64,908.
+- Server: stream `?mode=dictation` holds all phrases and sends the whole text at
+  the end, in pieces of about 500 characters (`APP_DICTATION_PIECE_CHARS`);
+  text so far is sent before an error. **The refiner plugs into `send_held` in
+  `api/v1.py`.** 86 tests pass; end to end on this PC with local Whisper (one
+  block 0.9 s after stop).
+- Known: typing is about 37 characters a second; a lost connection loses the
+  dictation. Phase 9 (service choice) is also still untested on the board.
+
+- **Confirmed on the board** (owner, 2026-11-29, "both modes are working as
+  expected"; log `device-monitor-261129-170014.log`, MAX4466): 3 dictations of
+  about 24 s each typed as one block (295, 233, 268 characters in 6.4-8.0 s of
+  typing), within about a second of stopping; hold to talk typed 3 phrases; no
+  failures, 0 ms audio lost, lowest heap 35,764. Phase 9 in the same log:
+  service remembered across a restart, switched Whisper to Sarvam in the menu,
+  used by dictation (the owner did not comment on it separately). Not reported:
+  3-minute limit, `service missing`, `restart server`.
+
+### Commit of 2026-11-29 (branch `stt-choice`)
+One commit with everything after Phase 6: cost display, menu, saved devices,
+INMP441 support (unused, `MIC_IS_DIGITAL 0`), `mictest`, service choice and
+dictation. The "temporary" `CONFIG_NIMBLE_CPP_LOG_LEVEL=2` flag was removed: it
+had **no effect**, since with these headers the library's log level already
+follows `CORE_DEBUG_LEVEL` (2), so its errors and warnings were never hidden.
+Branches `display-cost` and `menu` hold no commits of their own. Still
+temporary: `I2sMic::reportRaw` (digital build only). "Not committed" remarks
+above are history.
 
 ### Choices made
 - `espressif32@6.13.0` (Arduino core 2.0.17, lighter on RAM than 3.x) and

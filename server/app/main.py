@@ -1,6 +1,7 @@
 """Application factory."""
 
 import logging
+from collections.abc import Sequence
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
@@ -10,7 +11,8 @@ from .api import v1
 from .config import PLACEHOLDER_TOKEN, Settings, get_settings
 from .errors import ApiError
 from .machine import describe
-from .stt import STTProvider, create_provider
+from .stt import STTProvider
+from .stt.choices import Providers, create_providers
 
 log = logging.getLogger(__name__)
 
@@ -22,22 +24,30 @@ def check_token(settings: Settings) -> None:
         )
 
 
-def create_app(settings: Settings | None = None, provider: STTProvider | None = None) -> FastAPI:
+def create_app(
+    settings: Settings | None = None,
+    provider: STTProvider | None = None,
+    others: Sequence[STTProvider] = (),
+) -> FastAPI:
+    """`provider` and `others` replace the configured services (for tests)."""
     settings = settings or get_settings()
     check_token(settings)
-    provider = provider or create_provider(settings)
+    if provider:
+        providers = Providers(provider, [provider, *others])
+    else:
+        providers = create_providers(settings)
 
     @asynccontextmanager
     async def lifespan(_: FastAPI):
-        await provider.load()
+        await providers.load()
         try:
             yield
         finally:
-            await provider.close()
+            await providers.close()
 
     app = FastAPI(title=f"{settings.product_name} STT server", lifespan=lifespan)
     app.state.settings = settings
-    app.state.provider = provider
+    app.state.providers = providers
     app.state.machine = describe(settings.machine_name)
 
     @app.exception_handler(ApiError)

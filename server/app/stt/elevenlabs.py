@@ -15,6 +15,15 @@ _MIN_BYTES = SAMPLE_RATE // 10 * 2
 
 class ElevenLabsProvider(CloudProvider):
     name = "elevenlabs"
+    label = "ElevenLabs"
+    currency = "USD"
+
+    @property
+    def price_per_hour(self) -> float:
+        return self._settings.elevenlabs_price_per_hour
+
+    def billed_seconds(self, pcm: bytes) -> int:
+        return super().billed_seconds(pcm) if len(pcm) >= _MIN_BYTES else 0
 
     def __init__(self, settings: Settings, transport: httpx.AsyncBaseTransport | None = None) -> None:
         super().__init__(

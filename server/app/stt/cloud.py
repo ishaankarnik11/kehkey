@@ -6,6 +6,7 @@ come from server/.env and are never sent to the device or written to logs.
 
 import asyncio
 import logging
+import math
 from pathlib import Path
 
 import httpx
@@ -54,6 +55,11 @@ class CloudProvider(SegmentedProvider):
 
     async def close(self) -> None:
         await self._client.aclose()
+
+    def billed_seconds(self, pcm: bytes) -> int:
+        # Both services bill by the second. Rounding each clip up keeps the
+        # estimate from being too low.
+        return math.ceil(len(pcm) / (SAMPLE_RATE * SAMPLE_WIDTH))
 
     async def _post(self, path: str, data: dict, files: dict) -> dict:
         for attempt in range(1, _ATTEMPTS + 1):
@@ -112,4 +118,8 @@ class CloudProvider(SegmentedProvider):
     async def transcribe_file(self, path: Path) -> Transcript:
         clips, duration_ms = await asyncio.to_thread(self._prepare, path)
         texts = [await self.transcribe_pcm(clip) for clip in clips]
-        return Transcript(text=" ".join(t for t in texts if t), duration_ms=duration_ms)
+        return Transcript(
+            text=" ".join(t for t in texts if t),
+            duration_ms=duration_ms,
+            billed_seconds=sum(self.billed_seconds(clip) for clip in clips),
+        )

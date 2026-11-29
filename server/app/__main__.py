@@ -49,7 +49,9 @@ def serve(host: str | None, port: int | None, provider: str | None) -> int:
     print("=" * 60)
     print(f"{settings.product_name} STT server")
     print(format_banner(machine))
-    print(f"STT     : {app.state.provider.info()}")
+    print(f"STT     : {app.state.providers.default.info()}")
+    offered = ", ".join(p.name for p in app.state.providers.offered())
+    print(f"Choices : {offered}")
     print(f"URL     : http://{shown_host}:{port}")
     if host == "0.0.0.0":
         print("The device must use this LAN IP and port in firmware/include/secrets.h")

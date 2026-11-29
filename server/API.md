@@ -14,14 +14,25 @@ HTTP errors: `{"error": {"code": "...", "message": "..."}}`
 
 ## GET /api/v1/info
 
-`{"api": "v1", "product": "...", "machine": "Windows PC", "stt": {"provider": "..."}}`
+`{"api": "v1", "product": "...", "machine": "Windows PC", "stt": {"provider": "...", "label": "Sarvam", "currency": "INR"}}`
+
+The top-level fields of `stt` describe the default service. `stt.choices` lists
+every service the device may use, in menu order:
+`[{"id": "sarvam", "label": "Sarvam", "currency": "INR"}, ...]`. A device picks
+one by adding `?provider=<id>` to either transcribe endpoint; without it the
+default is used. An id that is not offered gets `unknown_provider` (HTTP 400, or
+an `error` message on the stream instead of `ready`).
+
+`label` is a short name for the screen. `currency` is empty for a free service.
+Cost objects are `{"billed_seconds": 3, "amount": 0.0245, "currency": "INR"}`:
+the server's estimate from list prices, before taxes.
 
 ## POST /api/v1/transcribe
 
 The request body is the audio file itself, not a multipart form. Send
 `Content-Type: audio/mpeg` or `audio/wav` and a `Content-Length`.
 
-`200`: `{"text": "...", "duration_ms": 2719, "processing_ms": 1250, "machine": "..."}`
+`200`: `{"text": "...", "duration_ms": 2719, "processing_ms": 1250, "machine": "...", "cost": {...}}`
 
 `text` is empty when there is no speech.
 
@@ -40,12 +51,22 @@ Send the token in the `Authorization` header. A bad token gets HTTP 403.
 Audio is raw PCM: signed 16-bit little-endian, 16000 Hz, mono, in binary
 frames of any size. No WAV header.
 
-1. Server: `{"type": "ready", "sample_rate": 16000, "channels": 1, "format": "pcm_s16le", "machine": "..."}`
+Add `?mode=dictation` (default `live`; combine with `provider` using `&`) to get
+the whole text at the end instead of phrase by phrase: nothing but `usage`
+messages arrives until the client sends `stop` (or something fails), then one or
+more `transcript` messages, each about `APP_DICTATION_PIECE_CHARS` long, which
+join with single spaces. On a failure the text so far is sent before the `error`.
+`ready` repeats the `mode`; an unknown one gets `unknown_mode`.
+
+1. Server: `{"type": "ready", "sample_rate": 16000, "channels": 1, "format": "pcm_s16le", "machine": "...", "provider": "sarvam", "service": "Sarvam", "currency": "INR", "mode": "live"}`
 2. Client (optional): `{"type": "start", "sample_rate": 16000, "channels": 1, "format": "pcm_s16le"}`
 3. Client: binary audio frames.
 4. Server, whenever a phrase is finished:
    `{"type": "transcript", "final": true, "seq": 0, "text": "...", "start_ms": 0, "end_ms": 2240}`
    Phrases arrive in order, without leading or trailing spaces.
+   With a paid service, each phrase sent to it is first reported as
+   `{"type": "usage", "billed_seconds": 3, "amount": 0.0245, "currency": "INR"}`,
+   even if no words come back. Clients ignore message types they do not know.
 5. Client, on button release: `{"type": "stop"}`
 6. Server: remaining transcripts, then `{"type": "done", "segments": 3}`, then closes.
 

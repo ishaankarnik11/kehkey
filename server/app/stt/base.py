@@ -24,19 +24,35 @@ class AudioDecodeError(STTError):
 class Transcript:
     text: str
     duration_ms: int
+    billed_seconds: int = 0  # audio the service charges for
 
 
 @dataclass(frozen=True)
 class Segment:
-    """A final transcript of one phrase from a stream."""
+    """A final transcript of one phrase from a stream.
+
+    The text can be empty: a service may still charge for audio in which it
+    heard no words.
+    """
 
     text: str
     start_ms: int
     end_ms: int
+    billed_seconds: int = 0
 
 
 class STTProvider(ABC):
     name: str
+    label: str  # shown on the device, at most 12 characters
+    currency: str = ""  # of the price, e.g. "INR". Empty means free.
+
+    @property
+    def price_per_hour(self) -> float:
+        return 0.0
+
+    def cost(self, billed_seconds: int) -> float:
+        """Estimated charge, before any taxes."""
+        return round(self.price_per_hour * billed_seconds / 3600, 6)
 
     async def load(self) -> None:
         """Prepare the provider at server start (load models, check keys)."""

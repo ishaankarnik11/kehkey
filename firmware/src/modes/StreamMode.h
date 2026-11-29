@@ -1,6 +1,8 @@
-// Streams a recording to the server and types each phrase as its transcript
-// arrives. Either hold to talk (live microphone), or press and release to play
-// a stored recording.
+// Streams a recording to the server and types the text that comes back. With the
+// live microphone either hold to talk, where each phrase is typed as it arrives,
+// or dictation: press to start, press again to stop, and the whole text is typed
+// at the end (the server holds it until then). With a stored recording, press
+// and release plays it.
 #pragma once
 
 #include "app_config.h"
@@ -14,13 +16,13 @@ class StreamMode {
  public:
   // `output` must return quickly (see TypingQueue).
   StreamMode(WifiLink &wifi, SttStream &stream, PcmSource &source, TextOutput &output,
-             bool addTrailingSpace, bool holdToTalk)
+             bool addTrailingSpace, bool liveSource)
       : wifi_(wifi),
         stream_(stream),
         source_(source),
         output_(output),
         addTrailingSpace_(addTrailingSpace),
-        holdToTalk_(holdToTalk) {}
+        liveSource_(liveSource) {}
 
   enum class Activity { Idle, Listening, Finishing };
 
@@ -29,6 +31,16 @@ class StreamMode {
   // Call often: moves audio and messages along while a stream is open.
   void poll();
   bool busy() const { return busy_; }
+  // Chooses dictation or hold to talk. Not during a recording.
+  void setDictation(bool dictation) {
+    if (busy_ || !liveSource_) return;
+    dictation_ = dictation;
+    stream_.useDictation(dictation);
+    problem_ = "";
+  }
+  bool dictation() const { return dictation_; }
+  // How long the recording in progress has run.
+  uint32_t recordingSeconds() const { return recording_ ? (millis() - openedAt_) / 1000 : 0; }
   Activity activity() const {
     if (!busy_) return Activity::Idle;
     return audioEndedAt_ == 0 ? Activity::Listening : Activity::Finishing;
@@ -49,7 +61,8 @@ class StreamMode {
   PcmSource &source_;
   TextOutput &output_;
   const bool addTrailingSpace_;
-  const bool holdToTalk_;
+  const bool liveSource_;  // a microphone, not a stored recording
+  bool dictation_ = false;
 
   const char *problem_ = "";
   bool pressed_ = false;
@@ -59,7 +72,7 @@ class StreamMode {
   // Figures for the summary in the log.
   uint32_t openedAt_ = 0;
   uint32_t audioStartedAt_ = 0;
-  uint32_t audioEndedAt_ = 0;  // release (hold to talk) or end of the file
+  uint32_t audioEndedAt_ = 0;  // the speaker stopped, or the file ended
   uint32_t bytesSent_ = 0;
   uint32_t longestSendMs_ = 0;
   uint32_t largestLagMs_ = 0;

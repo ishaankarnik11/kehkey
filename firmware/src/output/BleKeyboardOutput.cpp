@@ -74,7 +74,7 @@ bool BleKeyboardOutput::begin(const char *deviceName, const char *manufacturer) 
   if (server == nullptr) return false;
   server_ = server;
   server->setCallbacks(this, false);
-  server->advertiseOnDisconnect(true);
+  server->advertiseOnDisconnect(false);  // HostManager decides when and as whom
 
   hid_ = new NimBLEHIDDevice(server);
   hid_->setManufacturer(manufacturer);
@@ -92,12 +92,25 @@ bool BleKeyboardOutput::begin(const char *deviceName, const char *manufacturer) 
   advertising->addServiceUUID(hid_->getHidService()->getUUID());
   advertising->enableScanResponse(true);
   advertising->setName(deviceName);
-  return advertising->start();  // also starts the GATT server
+  return true;
+}
+
+bool BleKeyboardOutput::takeSecured(Peer &peer) {
+  if (!peerPending_.exchange(false)) return false;
+  peer = peer_;
+  return true;
+}
+
+void BleKeyboardOutput::disconnect() {
+  accepted_ = false;
+  if (server_ == nullptr) return;
+  for (const uint16_t handle : server_->getPeerDevices()) server_->disconnect(handle);
 }
 
 const char *BleKeyboardOutput::status() const {
   if (!connected_) return "no host connected";
   if (!encrypted_) return "host connected but not paired";
+  if (!accepted_) return "host not accepted";
   if (!subscribed_) return "host has not subscribed to key reports";
   return "ready";
 }
@@ -155,7 +168,7 @@ bool BleKeyboardOutput::type(const char *text) {
 }
 
 void BleKeyboardOutput::pollHostName() {
-  if (!connected_ || !encrypted_) {
+  if (!connected_ || !encrypted_ || !accepted_) {
     hostName_ = "";
     return;
   }
@@ -221,6 +234,8 @@ bool BleKeyboardOutput::sendReport(uint8_t modifiers, uint8_t usage) {
   return false;
 }
 
+// A reconnecting host is often encrypted before this is called, so nothing
+// about the connection is reset here. onDisconnect() does that.
 void BleKeyboardOutput::onConnect(NimBLEServer *, NimBLEConnInfo &info) {
   connected_ = true;
   LOGF("ble", "host connected: %s", info.getAddress().toString().c_str());
@@ -236,15 +251,22 @@ void BleKeyboardOutput::onDisconnect(NimBLEServer *, NimBLEConnInfo &, int reaso
   connected_ = false;
   encrypted_ = false;
   subscribed_ = false;
+  accepted_ = false;
+  peerPending_ = false;
   interval_ = 0;
-  LOGF("ble", "host disconnected (reason 0x%03x), advertising again", reason);
+  ++disconnects_;
+  LOGF("ble", "host disconnected (reason 0x%03x)", reason);
 }
 
 void BleKeyboardOutput::onAuthenticationComplete(NimBLEConnInfo &info) {
   encrypted_ = info.isEncrypted();
   if (encrypted_) {
+    connected_ = true;
     ++pairings_;
     LOGF("ble", "link encrypted, bonded: %s", info.isBonded() ? "yes" : "no");
+    peer_.identity = info.getIdAddress();
+    peer_.bonded = info.isBonded();
+    peerPending_ = true;
     server_->updateConnParams(info.getConnHandle(), kWantedMinInterval, kWantedMaxInterval, 0,
                               kWantedTimeout);
     logHeap("paired");

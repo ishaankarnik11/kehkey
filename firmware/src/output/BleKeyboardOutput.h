@@ -17,14 +17,32 @@ class BleKeyboardOutput : public TextOutput,
         maxKeyGapMs_(maxKeyGapMs),
         pauseAfterSpaceMs_(pauseAfterSpaceMs) {}
 
-  // Starts advertising. The object must live as long as the program.
+  // A device whose connection has just been encrypted.
+  struct Peer {
+    NimBLEAddress identity;
+    bool bonded = false;
+  };
+
+  // Sets up the keyboard. Advertising is started separately (HostManager). The
+  // object must live as long as the program.
   bool begin(const char *deviceName, const char *manufacturer);
 
-  bool ready() const override { return connected_ && encrypted_ && subscribed_; }
+  // Nothing is typed to a device until it has been accepted.
+  bool ready() const override { return connected_ && encrypted_ && accepted_ && subscribed_; }
   bool type(const char *text) override;
   // Why typing is or is not possible, for logs.
   const char *status() const;
   bool connected() const { return connected_; }
+  bool accepted() const { return accepted_; }
+  // Goes up with every disconnection.
+  uint32_t disconnects() const { return disconnects_; }
+  // True once for each newly encrypted connection.
+  bool takeSecured(Peer &peer);
+  void accept() {
+    hostName_ = "";  // never carry a name over from another device
+    accepted_ = true;
+  }
+  void disconnect();
   // Call from the main loop while idle: asks a newly paired host for its name.
   // Briefly blocks when it does.
   void pollHostName();
@@ -58,6 +76,12 @@ class BleKeyboardOutput : public TextOutput,
   std::atomic<bool> subscribed_{false};
   std::atomic<uint16_t> interval_{0};  // connection interval in 1.25 ms units
   std::atomic<uint32_t> pairings_{0};  // counts encrypted connections
+  std::atomic<uint32_t> disconnects_{0};
+  Peer peer_;                          // written before peerPending_ is set
+  std::atomic<bool> peerPending_{false};
+
+  // Set by the main loop.
+  std::atomic<bool> accepted_{false};
 
   // Used only by the main loop.
   String hostName_;

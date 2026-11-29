@@ -28,8 +28,11 @@ class Settings(BaseSettings):
     host: str = "0.0.0.0"
     port: int = 8000
 
-    # whisper_local, sarvam or elevenlabs.
+    # whisper_local, sarvam or elevenlabs. Used when the device names none.
     stt_provider: str = "whisper_local"
+    # Services the device may choose from, in menu order. One without its API
+    # key is left out.
+    stt_choices: str = "sarvam,whisper_local"
 
     # Cloud services. Keys stay in server/.env.
     api_timeout_s: float = Field(default=15.0, gt=0, le=25)
@@ -39,10 +42,14 @@ class Settings(BaseSettings):
     sarvam_language: str = "en-IN"
     # "translit" writes other Indian languages in Latin letters.
     sarvam_mode: str = "transcribe"
+    # Listed prices per hour of audio, used only to estimate cost. Sarvam is in
+    # rupees (0.49 per minute, pay as you go, before GST), checked 2026-11-29.
+    sarvam_price_per_hour: float = Field(default=29.4, ge=0)
     elevenlabs_api_key: SecretStr = SecretStr("")
     elevenlabs_base_url: str = "https://api.elevenlabs.io"
     elevenlabs_model: str = "scribe_v3"
     elevenlabs_language: str = "en"
+    elevenlabs_price_per_hour: float = Field(default=0.20, ge=0)  # US dollars
 
     whisper_model: str = "small.en"
     whisper_device: str = "cpu"
@@ -57,6 +64,10 @@ class Settings(BaseSettings):
     vad_min_speech_ms: int = Field(default=160, ge=32)
     vad_pre_roll_ms: int = Field(default=320, ge=0)
     vad_max_segment_ms: int = Field(default=15000, ge=2000, le=29000)
+
+    # Dictation mode sends the finished text in pieces of about this many
+    # characters, so the device never has to hold one very large message.
+    dictation_piece_chars: int = Field(default=500, ge=20, le=4000)
 
     # For checking a microphone: keep a WAV copy of every stream.
     save_stream_audio: bool = False

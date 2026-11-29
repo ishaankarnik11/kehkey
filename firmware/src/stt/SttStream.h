@@ -15,6 +15,8 @@ class SttStream {
 
   enum class State { Idle, Connecting, Ready, Finishing, Done, Failed };
   using TranscriptHandler = std::function<void(const char *text)>;
+  // The server's estimate of what some of the audio cost.
+  using UsageHandler = std::function<void(const char *currency, double amount)>;
 
   SttStream(const char *serverUrl, const char *token, uint32_t connectTimeoutMs,
             uint32_t replyTimeoutMs)
@@ -24,7 +26,15 @@ class SttStream {
         replyTimeoutMs_(replyTimeoutMs) {}
 
   void onTranscript(TranscriptHandler handler) { handler_ = handler; }
+  void onUsage(UsageHandler handler) { usageHandler_ = handler; }
 
+  // The service to ask for; "" leaves it to the server.
+  void useService(const char *id) { service_ = id; }
+  // Ask for the whole text at the end, instead of each phrase as it is ready.
+  void useDictation(bool dictation) {
+    dictation_ = dictation;
+    modeRefused_ = false;
+  }
   // Starts connecting. Call poll() until the state is Ready or Failed.
   bool open();
   // Call often while open: receives messages and checks timeouts.
@@ -39,8 +49,20 @@ class SttStream {
   State state() const { return state_; }
   // The computer that answered the last stream, or "".
   const String &serverName() const { return serverName_; }
+  // The speech-to-text service of the last stream and its currency, or "".
+  const String &serviceName() const { return serviceName_; }
+  const String &currency() const { return currency_; }
   // True if the last attempt to connect got no answer.
   bool unreachable() const { return unreachable_; }
+  // True if the server would not use the chosen service for the last stream.
+  bool serviceRefused() const { return serviceRefused_; }
+  // True if the server did not offer dictation for the last stream.
+  bool modeRefused() const { return modeRefused_; }
+  // Forgets what the last stream said about the service, after a new choice.
+  void forgetService() {
+    serviceName_ = currency_ = "";
+    serviceRefused_ = false;
+  }
 
  private:
   void onEvent(WStype_t type, uint8_t *payload, size_t length);
@@ -56,6 +78,13 @@ class SttStream {
   WebSocketsClient socket_;
   State state_ = State::Idle;
   uint32_t waitingSince_ = 0;
+  UsageHandler usageHandler_;
   String serverName_;
+  String serviceName_;
+  String currency_;
   bool unreachable_ = false;
+  bool serviceRefused_ = false;
+  bool modeRefused_ = false;
+  bool dictation_ = false;
+  String service_;
 };
