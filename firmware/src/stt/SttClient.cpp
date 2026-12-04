@@ -66,6 +66,7 @@ bool SttClient::checkServer(ServiceList &services) {
     serverName_ = reply["machine"] | "?";
     serviceName_ = reply["stt"]["label"] | "";
     currency_ = reply["stt"]["currency"] | "";
+    cleanupDefault_ = reply["refine"]["default"] | "";
     LOGF("server", "reached %s on \"%s\", provider %s", serverUrl_, serverName_.c_str(),
          reply["stt"]["provider"] | "?");
     services.clear();

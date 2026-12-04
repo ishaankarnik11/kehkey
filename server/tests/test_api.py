@@ -30,7 +30,8 @@ class FakeProvider(STTProvider):
             raise STTError("boom")
         return Transcript(text=f" It’s {len(data)} bytes…\n", duration_ms=1)
 
-    async def transcribe_stream(self, audio):
+    async def transcribe_stream(self, audio, stretch_ms=None):
+        self.stretch_ms = stretch_ms
         total = 0
         async for chunk in audio:
             if chunk == b"crash":
@@ -41,6 +42,8 @@ class FakeProvider(STTProvider):
 
 
 def settings(**kwargs) -> Settings:
+    # No step log unless a test asks: it would be written into the real folder.
+    kwargs = {"refine_trace": False, **kwargs}
     return Settings(_env_file=None, token=TOKEN, machine_name="Test box", **kwargs)
 
 
@@ -145,7 +148,7 @@ class PaidProvider(FakeProvider):
     async def transcribe_file(self, path: Path) -> Transcript:
         return Transcript(text="words", duration_ms=2500, billed_seconds=3)
 
-    async def transcribe_stream(self, audio):
+    async def transcribe_stream(self, audio, stretch_ms=None):
         async for _ in audio:
             pass
         yield Segment(text="", start_ms=0, end_ms=1, billed_seconds=2)  # charged, no words
@@ -231,7 +234,8 @@ def test_configured_choices_leave_out_services_without_a_key():
 class TalkativeProvider(FakeProvider):
     """Two phrases while audio arrives; fails at the end if asked to."""
 
-    async def transcribe_stream(self, audio):
+    async def transcribe_stream(self, audio, stretch_ms=None):
+        self.stretch_ms = stretch_ms
         yield Segment(text="one two three", start_ms=0, end_ms=10)
         yield Segment(text="four five", start_ms=20, end_ms=30)
         async for chunk in audio:
@@ -331,3 +335,22 @@ def test_stream_idle_timeout():
 )
 def test_clean_for_typing(raw, expected):
     assert clean_for_typing(raw) == expected
+
+
+@pytest.mark.parametrize(
+    "query, options, stretch",
+    [
+        ("?mode=dictation", {}, 28000),
+        ("?mode=dictation", {"dictation_stretch_ms": 0}, None),
+        ("?mode=live", {}, None),
+    ],
+)
+def test_only_dictation_is_transcribed_in_long_stretches(query, options, stretch):
+    provider = TalkativeProvider()
+    with TestClient(create_app(settings(**options), provider)) as client:
+        with client.websocket_connect(STREAM + query, headers=AUTH) as socket:
+            socket.receive_json()
+            socket.send_json({"type": "stop"})
+            while socket.receive_json()["type"] != "done":
+                pass
+    assert provider.stretch_ms == stretch

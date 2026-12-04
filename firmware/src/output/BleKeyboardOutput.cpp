@@ -145,7 +145,7 @@ bool BleKeyboardOutput::type(const char *text) {
     heldUsage = key.usage;
     heldModifiers = modifiers;
     if (ok) ++typed;
-    if (ok && *c == ' ' && pauseAfterSpaceMs_ > 0) {
+    if (ok && (*c == ' ' || *c == '\n') && pauseAfterSpaceMs_ > 0) {
       ok = sendAndWait(0, 0, pauseAfterSpaceMs_);
       heldUsage = 0;
     }

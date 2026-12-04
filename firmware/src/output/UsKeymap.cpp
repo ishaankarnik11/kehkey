@@ -2,6 +2,8 @@
 
 #include <string.h>
 
+#include "app_config.h"
+
 namespace {
 
 // Keys that produce a symbol: HID usage, character, character with Shift.
@@ -21,11 +23,17 @@ constexpr SymbolKey kSymbolKeys[] = {
 };
 
 constexpr uint8_t kUsageA = 0x04;
+constexpr uint8_t kUsageEnter = 0x28;
 
 }  // namespace
 
-// Enter and Tab are left out on purpose: dictated text must never submit a form.
+// Tab is left out on purpose, and the server sends a new line only when asked to:
+// dictated text must never submit a form by accident.
 KeyStroke usKeyStroke(char c) {
+  if (c == '\n') {
+    if (!config::kTypeNewLines) return {0, false};
+    return {kUsageEnter, config::kNewLineWithShift};
+  }
   if (c >= 'a' && c <= 'z') return {static_cast<uint8_t>(kUsageA + c - 'a'), false};
   if (c >= 'A' && c <= 'Z') return {static_cast<uint8_t>(kUsageA + c - 'A'), true};
   for (const SymbolKey &key : kSymbolKeys) {

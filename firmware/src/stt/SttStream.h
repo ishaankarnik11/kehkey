@@ -35,6 +35,12 @@ class SttStream {
     dictation_ = dictation;
     modeRefused_ = false;
   }
+  // How much the server should clean up a dictation; "" leaves it to the server.
+  void useCleanup(const char *id) {
+    cleanup_ = id;
+    serverCleanup_ = "";
+    cleanupRefused_ = modeRefused_ = false;
+  }
   // Starts connecting. Call poll() until the state is Ready or Failed.
   bool open();
   // Call often while open: receives messages and checks timeouts.
@@ -58,6 +64,12 @@ class SttStream {
   bool serviceRefused() const { return serviceRefused_; }
   // True if the server did not offer dictation for the last stream.
   bool modeRefused() const { return modeRefused_; }
+  // The chosen cleanup level, or "".
+  const String &cleanup() const { return cleanup_; }
+  // The level the server used for the last dictation, or "".
+  const String &serverCleanup() const { return serverCleanup_; }
+  // True if the server does not offer the chosen level.
+  bool cleanupRefused() const { return cleanupRefused_; }
   // Forgets what the last stream said about the service, after a new choice.
   void forgetService() {
     serviceName_ = currency_ = "";
@@ -86,5 +98,8 @@ class SttStream {
   bool serviceRefused_ = false;
   bool modeRefused_ = false;
   bool dictation_ = false;
+  bool cleanupRefused_ = false;
   String service_;
+  String cleanup_;
+  String serverCleanup_;
 };

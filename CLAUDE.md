@@ -189,7 +189,7 @@ Current phase: **phase 7 on hold (replacement digital mic), using the old mic**.
 button) and 6 (display) are complete. Phase 8 (battery) is deferred. Cloud speech-to-text is working with Sarvam (all 2026-11-29; see the
 Phase notes below). **Phase 4 is closed** by the owner (2026-11-29, "there is nothing to do
 in phase 4"), with the limitation that the MAX4466 needs very close speech.
-**Phase 10 (dictation mode) confirmed on the board**; the menu, saved devices, service choice, dictation and cost display were committed on branch `stt-choice` and merged into `main` on 2026-11-29. Next: the LLM refiner for dictation. **Phase 3 is complete**: confirmed
+**Phase 10 (dictation mode) confirmed on the board**; the menu, saved devices, service choice, dictation and cost display were committed on branch `stt-choice` and merged into `main` on 2026-11-29. Now: Phase 11, the LLM refiner for dictation (branch `refiner`, not committed). **Phase 3 is complete**: confirmed
 on the real board by the owner on 2026-11-28 ("Phase 3 OK"). Phase 0 was
 confirmed by the owner on
 2026-11-28 ("works"). **Phase 1 is complete**: confirmed on the real board by
@@ -800,6 +800,159 @@ follows `CORE_DEBUG_LEVEL` (2), so its errors and warnings were never hidden.
 Branches `display-cost` and `menu` hold no commits of their own. Still
 temporary: `I2sMic::reportRaw` (digital build only). "Not committed" remarks
 above are history.
+
+### Phase 11: LLM refiner (2026-11-29, branch `refiner`, not committed)
+Owner chose LangGraph ("use LangGraph"), then asked for S1-mini as a model
+option, asked whether prompts were being refined or mistakes just patched in
+code, and offered phone recordings. **Server only; not tried from the board.**
+- Owner's rule to follow (agreed): prompt first when the model misunderstands
+  the job; code only for things with one right answer, or for safety. Tune on
+  `tests/refine_examples.json`, judge on examples not used for tuning.
+- `server/app/refine/`: rules (dictionary, email and web addresses, um/uh),
+  two graphs, checks (no added words, numbers must have been said, currency and
+  addresses and "not" kept), fallback to the rules. Off by default
+  (`APP_REFINE_LEVEL`); `--refine light --refine-model S1-mini`.
+- qwen path: code gates two prompted steps (corrections, punctuation).
+- "S1-mini" by "Superwhisper" (licence needs that exact name): added with
+  `tools/setup_s1_mini.py`. Its system prompt is fixed. Must be sent "raw" to
+  Ollama 0.40.19 (its template path returns nothing usable). It wrote "quarter
+  past nine" as 9:00 (now refused) and euro and pound signs, which the keyboard
+  clean-up deleted (now written EUR, GBP, Rs).
+- Scores (`tools/refine_eval.py`; all examples written by Claude, typed text):
+  first set of 34: qwen3:8b 31 -> 34 after one prompt revision, qwen3:14b
+  29 -> 33, S1-mini 30. `refine_holdout.json` (25): qwen3:8b 21 -> 22,
+  qwen3:14b 17 -> 23, S1-mini 22. The holdout failures had been seen once
+  before the revision, so it is not fully blind.
+- 3 minute dictation: S1-mini 3.3 s; qwen3:8b about 12 s and 14b 20 s, over
+  the 10 s limit, so only the rules apply.
+- End to end with a synthetic voice and local Whisper: S1-mini fully correct;
+  qwen3:8b missed a "Monday, no sorry, Tuesday" that it had caught when only
+  the email part of the text differed. Idea, not built: give qwen a sentence or
+  two at a time (steadier, and fits the time limit).
+- `langgraph==1.2.24` added (online tracing forced off). Run
+  `uv pip sync` after pulling.
+- Owner's 12 phone recordings (`server/testdata/voice/`, git-ignored; not
+  exactly the script) sent once to Sarvam with permission. **Ask before sending
+  recordings to a cloud service.** Dictations are recorded to
+  `testdata/refine.jsonl` when `APP_REFINE_RECORD=true`.
+- **Tried from the board** (owner, 2026-11-29, S1-mini + Sarvam): "output is good
+  enough with s1 mini", but expected bullet points. Seen: S1-mini silently
+  drops words ("no more"; once a misheard "GSD"). A stricter deletion check was
+  offered, not built.
+- **Lists (built; 179 tests, firmware compiles; not on the board):** S1-mini
+  `[Structure: lists]`, only when the board sends `newlines=1` (dictation).
+  Board types Shift+Enter (`kTypeNewLines`, `kNewLineWithShift`). Only clearly
+  enumerated items become lists; Google Docs shows plain lines.
+- **GPU speech engines tried** (`engines/`, git-ignored, checksums matched):
+  RX 9060 XT 16 GB through Vulkan. parakeet.cpp v0.6.1 + tdt-0.6b-v3 q8_0;
+  whisper.cpp 1.8.4 (lemonade-sdk build) + large-v3. Not yet providers in the
+  server. On the 12 recordings, split at pauses, wait after stop typical/worst:
+  large-v3 GPU under 0.1/0.44 s (0.36 s a phrase); Parakeet 0.00/0.02 s
+  (0.06 s a phrase); small.en CPU 0.54/1.08 s; large-v3-turbo CPU 5.1/12.2 s;
+  Sarvam under 0.1/0.38 s. By eye, large-v3 and Sarvam were best (name,
+  "Notepad"); Parakeet wrote "rahoul" and "key notepad".
+- GPU memory: Ollama keeps a model 30 minutes. `qwen3:14b` (9 GB) left loaded by
+  tests filled the card; unload with `ollama stop`. Do not load it again unless
+  asked. S1-mini alone: 2.5 GB in use.
+- **Whisper GPU service** (owner asked for it; `stt/whisper_gpu.py`,
+  `tools/setup_whisper_gpu.py`, 187 tests): in `APP_STT_CHOICES` by default,
+  server starts and stops `whisper-server` (port 8178), tied to it by a Windows
+  job (`stt/childprocess.py`; a forced kill had left it running). Real server on
+  this PC, 12 recordings + S1-mini: typed 0.14 s after stop (worst 0.32 s);
+  6.5 of 16 GB graphics memory with both; both ways of stopping leave nothing
+  running. **Not yet chosen on the board.** Not offered on the MacBook.
+- Parakeet files in `engines/parakeet` are unused (about 1 GB; ask before
+  deleting).
+- Owner, 2026-11-29: "s1-mini is giving good output", asked about qwen3:8b.
+  Both run on 21 real board dictations (13 differed): S1-mini better on
+  punctuation, corrections and lists (typical 0.27 s) but dropped words twice
+  ("no more", "Ben?") and split one sentence wrongly. qwen3:8b changed little,
+  dropped nothing, has no lists, 0.9-1.4 s when a step runs, about 5.6 GB more
+  graphics memory. Advised staying with S1-mini; stricter deletion check offered.
+- **`smart` level** (owner's design, 2026-11-29: classify kind and subject,
+  format and lightly reword by kind, fix non-native grammar, a review step that
+  sends mistakes back to "a different model", formatter as its own node).
+  `refine/smart*.py`: classify -> rewrite -> code check -> review -> layout;
+  two attempts, then the light result; layout must keep every word.
+  240 tests. **Not tried from the board.**
+  - qwen3:8b as reviewer wrongly rejected good rewrites; fixed by making it
+    quote the words and confirming them in code. "Thinking" takes 6-21 s.
+  - Same-model second attempts rarely fix a kept "actually sorry". Different
+    review and retry models are settings; **which model is not decided** (14b
+    does not fit beside Whisper GPU).
+  - 12 sample texts (`tests/refine_smart_texts.json`, tuned on them) all used;
+    21 real dictations: 17 smart, 3 fell back; typical 3.0 s, slowest 7.7 s.
+    3 minutes: hits the 20 s limit, typed rewritten without layout.
+  - Seen faults: "instead of waiting. Till tomorrow, please send" became "send
+    the message by tomorrow"; added "This is" before a name.
+  - About 12 of 16 GB graphics memory with Whisper GPU and S1-mini. The server
+    now unloads its Ollama models when it stops.
+- **Second model (owner's choice):** a refused rewrite now goes to one S1-mini
+  pass, then the formatter; no second qwen attempt, retry setting removed. If the
+  formatter is refused on that path, S1-mini does its own lists. S1-mini does not
+  correct grammar. Same 21 dictations: 16 rewrite, 4 second pass; typical 2.3 s,
+  slowest 5.7 s.
+- **Cleanup chosen on the board** (owner asked): menu Cleanup (Off, Light,
+  Smart), saved in flash, sent as `?refine=`; screen `dictate: smart`.
+  `refine/choices.py`, `APP_REFINE_CHOICES`; models load when a dictation starts.
+  `APP_REFINE_MODEL` now defaults to `S1-mini`. 245 tests, board menu tests pass
+  on this PC, firmware builds; real server checked with a synthetic voice.
+  **Not uploaded or tried on the board.**
+- **Step log** (owner asked: to know the right nodes run, time per node, and to
+  improve them): `refine/trace.py`, `testdata/graph.jsonl`,
+  `tools/graph_report.py` (also checks routes). Texts kept only with
+  `APP_REFINE_RECORD=true`. 263 tests.
+  - First replay, 30 of the owner's dictations, smart, models loaded: typical
+    3.8 s, slowest 7.9 s; node typical: classify 0.47, rewrite 1.39, review
+    0.43, layout 1.47, S1-mini 0.31 s. No wrong routes.
+  - To improve (offered, not done): classifier says "list" too often (layout ran
+    16 times: 6 changed nothing, 4 refused, mostly notes); 4 of 5 review
+    refusals were "nonsense", the unverifiable claim.
+- **Owner, 2026-11-29 20:14: "output is not good, meaning is getting
+  changed"** (smart, Whisper GPU, MAX4466). Found; nothing changed yet:
+  - Speech-to-text first. The saved board audio transcribed **whole** by
+    large-v3 was far better than the phrase-by-phrase text typed, on all 5
+    checked (words lost or invented at the splits; "6 to 7 kilos" became "67").
+  - Sound: since 16:44 background about -11 dB and 1.5-11% of samples clipped,
+    against -31 dB and none at 15:56 (so also while the owner judged output good
+    at 18:10-18:16). Gain knob or wiring to check.
+  - Graph audit, 36 dictations replayed: formatter produced nothing in 11 of 17
+    runs (4 refused for adding "the", 7 unchanged, 3 of those real lists);
+    4 of 5 "nonsense" refusals were about words already in the dictation;
+    reviewer confirmed no additions though rewrites invented some; classifier
+    calls greeting-led mails "note" and says "list" wrongly; rewrite keeps
+    "actually sorry" and over-rewrites garbled text.
+- **Built after the owner said yes (276 tests; not yet tried from the board;
+  server only):** (1) dictation transcribed in stretches up to 28 s
+  (`APP_DICTATION_STRETCH_MS`, cut at the clearest pause); (2) layout takes only
+  line breaks and marks from the formatter (`apply_layout`); (3) reviewer claims
+  about dictated or corrected-away words ignored; (4) classifier and formatter
+  prompt examples (rewrite prompt not changed).
+  - 16 board recordings (11.4 min), large-v3 GPU: 109 pieces became 33; text
+    clearly better on those compared by eye (not against what was said); last
+    stretch 0.8 s typical, 1.13 s slowest. Long stretches sometimes lose
+    capitals and punctuation mid-way (cleanup restores them).
+  - Same 36 dictations: rewrite used 26 -> 31, second pass 9 -> 4, reviewer
+    refusals 6 -> 2, formatter useful 6 of 17 -> 14 of 18, thrown away 4 -> 0;
+    time typical 3.5 s both, slowest 7.9 -> 9.4 s.
+- **Board test after the restart** (owner, 20:46-20:55, smart, Whisper GPU,
+  4 dictations of 36-130 s): long stretches work and text was much better.
+  2.9-10.4 s. Mic still -12 dB, 3-6% clipped. Failures, none fixed yet:
+  rewrite kept "no sorry" again, and the S1-mini second pass then removed the
+  reason given with it; both passes falsely refused a short note ("gms" to
+  "grams", "2" to "two"), so nothing was cleaned; rewrite turned "NVMe" into
+  "NV, Me" and added words; reviewer replied with its own prompt example; a
+  spoken address was typed misspelt though spelled out; S1-mini runs first even
+  when unused (0.5-1.9 s).
+- **New INMP441 works (2026-12-05, owner: "working!!!!")**, log
+  `device-monitor-261205-050352.log`: a dictation of 36 s typed with no shouting,
+  level -20 dB average, no clipping, 0 ms lost, lowest heap 27,380. The first
+  mictest showed zeros everywhere because **GPIO33 gave no input even with 3V3
+  on it**; the data line is now **D34** (`kMicSd = 34`, input only). `MIC_IS_DIGITAL 1`.
+  Board moved to a new home router (name and address kept out of the repo; a
+  typo in the server address in `secrets.h` was fixed). `reportRaw` still to remove; update the wiring picture.
+  Mic gain no longer an issue.
+- Open: those.
 
 ### Choices made
 - `espressif32@6.13.0` (Arduino core 2.0.17, lighter on RAM than 3.x) and

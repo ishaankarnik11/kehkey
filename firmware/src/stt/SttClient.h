@@ -32,6 +32,8 @@ class SttClient {
   const String &serverName() const { return serverName_; }
   const String &serviceName() const { return serviceName_; }
   const String &currency() const { return currency_; }
+  // The cleanup level the server uses when none is chosen, or "".
+  const String &cleanupDefault() const { return cleanupDefault_; }
   // Called with the cost of each upload.
   void onUsage(std::function<void(const char *currency, double amount)> handler) {
     usageHandler_ = handler;
@@ -54,5 +56,6 @@ class SttClient {
   String serverName_;
   String serviceName_;
   String currency_;
+  String cleanupDefault_;
   std::function<void(const char *currency, double amount)> usageHandler_;
 };

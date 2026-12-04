@@ -10,11 +10,9 @@ import math
 from pathlib import Path
 
 import httpx
-import numpy as np
-from faster_whisper.audio import decode_audio
 
 from ..config import Settings
-from .base import SAMPLE_RATE, SAMPLE_WIDTH, AudioDecodeError, STTError, Transcript
+from .base import SAMPLE_RATE, SAMPLE_WIDTH, STTError, Transcript
 from .segmented import SegmentedProvider
 
 log = logging.getLogger(__name__)
@@ -97,17 +95,7 @@ class CloudProvider(SegmentedProvider):
 
     def _prepare(self, path: Path) -> tuple[list[bytes], int]:
         """Decode a file into the clips to send, skipping files without speech."""
-        try:
-            samples = decode_audio(str(path), sampling_rate=SAMPLE_RATE)
-        except Exception as error:
-            raise AudioDecodeError("Could not decode the audio file") from error
-        if samples.size == 0:
-            raise AudioDecodeError("The audio file contains no samples")
-        pcm = (np.clip(samples, -1.0, 32767 / 32768) * 32768).astype("<i2").tobytes()
-        duration_ms = samples.size * 1000 // SAMPLE_RATE
-
-        segmenter = self.new_segmenter()
-        phrases = segmenter.feed(pcm) + segmenter.flush()
+        pcm, duration_ms, phrases = self.read_speech(path)
         if not phrases:
             return [], duration_ms  # silence costs nothing and invites invented words
         limit = self.max_clip_seconds

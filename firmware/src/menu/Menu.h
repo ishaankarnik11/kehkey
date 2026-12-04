@@ -7,18 +7,34 @@
 
 class Menu {
  public:
-  enum class View { Closed, List, Info, Bluetooth, Forget, Confirm, Pairing, Notice, Service, Mode };
+  enum class View {
+    Closed,
+    List,
+    Info,
+    Bluetooth,
+    Forget,
+    Confirm,
+    Pairing,
+    Notice,
+    Service,
+    Mode,
+    Cleanup
+  };
   enum class Notice { Full, NotPaired };
   enum class Item {
     Info,
     Bluetooth,
     Service,
     Mode,
+    Cleanup,
     Exit,
     Host,
     Choice,
     HoldToTalk,
     Dictation,
+    CleanOff,
+    CleanLight,
+    CleanSmart,
     Pair,
     Forget,
     Back,
@@ -44,7 +60,8 @@ class Menu {
       ForgetHost,
       OpenService,
       ChooseService,
-      ChooseMode  // `slot` is 1 for dictation, 0 for hold to talk
+      ChooseMode,    // `slot` is 1 for dictation, 0 for hold to talk
+      ChooseCleanup  // `slot` is the level, see stt/Cleanup.h
     };
     Type type;
     uint8_t slot;

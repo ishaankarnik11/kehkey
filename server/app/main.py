@@ -12,6 +12,8 @@ from .config import PLACEHOLDER_TOKEN, Settings, get_settings
 from .errors import ApiError
 from .machine import describe
 from .stt import STTProvider
+from .refine import Refiner
+from .refine.choices import Refiners, create_refiners
 from .stt.choices import Providers, create_providers
 
 log = logging.getLogger(__name__)
@@ -28,8 +30,10 @@ def create_app(
     settings: Settings | None = None,
     provider: STTProvider | None = None,
     others: Sequence[STTProvider] = (),
+    refiner: Refiner | None = None,
+    other_refiners: Sequence[Refiner] = (),
 ) -> FastAPI:
-    """`provider` and `others` replace the configured services (for tests)."""
+    """The providers and refiners given replace the configured ones (for tests)."""
     settings = settings or get_settings()
     check_token(settings)
     if provider:
@@ -37,17 +41,22 @@ def create_app(
     else:
         providers = create_providers(settings)
 
+    refiners = Refiners(refiner, other_refiners) if refiner else create_refiners(settings)
+
     @asynccontextmanager
     async def lifespan(_: FastAPI):
         await providers.load()
+        await refiners.load()
         try:
             yield
         finally:
+            await refiners.close()
             await providers.close()
 
     app = FastAPI(title=f"{settings.product_name} STT server", lifespan=lifespan)
     app.state.settings = settings
     app.state.providers = providers
+    app.state.refiners = refiners
     app.state.machine = describe(settings.machine_name)
 
     @app.exception_handler(ApiError)

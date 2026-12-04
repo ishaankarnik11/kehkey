@@ -8,6 +8,7 @@ import json
 import logging
 import tempfile
 import time
+from datetime import datetime
 from collections.abc import AsyncIterator
 from pathlib import Path
 
@@ -16,8 +17,11 @@ from starlette.requests import ClientDisconnect
 
 from .. import API_VERSION
 from ..auth import is_authorized
+from ..config import Settings
 from ..errors import ApiError
 from ..recorder import save_to_wav
+from ..refine import Refiner, trace
+from ..refine.record import record_pair
 from ..stt import AudioDecodeError, STTError, STTProvider
 from ..stt.base import CHANNELS, SAMPLE_RATE, SAMPLE_WIDTH, STREAM_FORMAT
 from ..textclean import clean_for_typing, split_for_typing
@@ -48,6 +52,8 @@ async def info(request: Request) -> dict:
         "api": API_VERSION,
         "product": state.settings.product_name,
         "machine": state.machine.name,
+        # The cleanup levels for dictation that a device may choose.
+        "refine": {"default": state.refiners.default.level, "choices": state.refiners.levels()},
         "stt": {
             **default.info(),
             "label": default.label,
@@ -194,6 +200,14 @@ async def transcribe_stream(websocket: WebSocket) -> None:
         log.warning("Stream refused: unknown mode %r", mode)
         await _fail(websocket, "unknown_mode", f"This server has no mode '{mode}'", 1008)
         return
+    level = websocket.query_params.get("refine")
+    refiner: Refiner | None = state.refiners.get(level)
+    if refiner is None:
+        log.warning("Stream refused: cleanup level %r is not offered", level)
+        await _fail(websocket, "unknown_refine", f"This server has no cleanup '{level}'", 1008)
+        return
+    # Only a device that can start a new line may be sent one.
+    new_lines = websocket.query_params.get("newlines") == "1"
     log.info("Stream opened for %s, %s", provider.name, mode)
     count = 0
     billed = 0
@@ -217,10 +231,11 @@ async def transcribe_stream(websocket: WebSocket) -> None:
         """Send everything dictated, as one block of text."""
         if not held:
             return
-        # The whole text in one place: later processing of it belongs here.
+        # The whole text in one place, so it can be cleaned up as a whole.
         block = " ".join(text for text, _, _ in held)
         start_ms, end_ms = held[0][1], held[-1][2]
         held.clear()
+        block = await _refine(refiner, block, settings, new_lines and settings.refine_lists)
         for piece in split_for_typing(block, settings.dictation_piece_chars):
             await send_text(piece, start_ms, end_ms)
 
@@ -244,8 +259,11 @@ async def transcribe_stream(websocket: WebSocket) -> None:
                 "service": provider.label,
                 "currency": provider.currency,
                 "mode": mode,
+                "refine": refiner.level if mode == "dictation" else "off",
             }
         )
+        if mode == "dictation":
+            state.refiners.warm(refiner)  # while the speaker talks
         audio = _receive_audio(
             websocket,
             settings.stream_idle_timeout_s,
@@ -253,7 +271,8 @@ async def transcribe_stream(websocket: WebSocket) -> None:
         )
         if settings.save_stream_audio:
             audio = save_to_wav(audio, settings.stream_audio_dir)
-        async for segment in provider.transcribe_stream(audio):
+        stretch = settings.dictation_stretch_ms if mode == "dictation" else 0
+        async for segment in provider.transcribe_stream(audio, stretch or None):
             if segment.billed_seconds:
                 # Sent at once, so the device counts it even if the stream fails later.
                 billed += segment.billed_seconds
@@ -283,6 +302,37 @@ async def transcribe_stream(websocket: WebSocket) -> None:
     except Exception:
         log.exception("Unexpected stream error")
         await fail("internal_error", "Unexpected server error", 1011)
+
+
+async def _refine(refiner: Refiner, text: str, settings: Settings, lists: bool) -> str:
+    """The cleaned-up text, or the text as it was if anything goes wrong."""
+    if refiner.level == "off":
+        return text
+    started = time.perf_counter()
+    try:
+        result = await refiner.refine(text, lists)
+        refined = clean_for_typing(result.text, keep_new_lines=lists)
+    except Exception:
+        log.exception("Refinement failed, typing the text as dictated")
+        return text
+    log.info(
+        "Refined in %d ms: %d -> %d characters, changed by %s%s",
+        round((time.perf_counter() - started) * 1000), len(text), len(refined),
+        ", ".join(result.steps) or "nothing",
+        f", refused: {'; '.join(result.rejected)}" if result.rejected else "",
+    )
+    elapsed = round(time.perf_counter() - started, 3)
+    nodes = list(result.trace) if settings.refine_record else trace.without_words(result.trace)
+    log.info("Steps: %s", trace.summary(nodes) or "none")
+    if settings.refine_trace:
+        trace.append(settings.refine_trace_file, {
+            "time": datetime.now().isoformat(timespec="seconds"), "level": refiner.level,
+            "lists": lists, "review": settings.refine_review, "seconds": elapsed,
+            "characters": [len(text), len(refined)], "nodes": nodes,
+        })
+    if settings.refine_record:
+        record_pair(settings.refine_record_file, text, refined, result)
+    return refined or text
 
 
 async def _fail(websocket: WebSocket, code: str, message: str, close_code: int) -> None:

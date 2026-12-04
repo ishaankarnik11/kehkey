@@ -1,5 +1,7 @@
 #include "menu/Menu.h"
 
+#include "stt/Cleanup.h"
+
 namespace {
 constexpr Menu::Action kNothing = {Menu::Action::Type::None, 0};
 }  // namespace
@@ -14,6 +16,14 @@ const char *Menu::itemName(Item item) {
       return "Service";
     case Item::Mode:
       return "Mode";
+    case Item::Cleanup:
+      return "Cleanup";
+    case Item::CleanOff:
+      return "Off";
+    case Item::CleanLight:
+      return "Light";
+    case Item::CleanSmart:
+      return "Smart";
     case Item::HoldToTalk:
       return "Hold to talk";
     case Item::Dictation:
@@ -56,6 +66,7 @@ uint8_t Menu::entries(Entry (&out)[kMaxEntries]) const {
       add(Item::Bluetooth, 0);
       add(Item::Service, 0);
       add(Item::Mode, 0);
+      add(Item::Cleanup, 0);
       add(Item::Exit, 0);
       break;
     case View::Bluetooth:
@@ -75,6 +86,12 @@ uint8_t Menu::entries(Entry (&out)[kMaxEntries]) const {
     case View::Mode:
       add(Item::HoldToTalk, 0);
       add(Item::Dictation, 0);
+      add(Item::Back, 0);
+      break;
+    case View::Cleanup:
+      add(Item::CleanOff, cleanup::kOff);
+      add(Item::CleanLight, cleanup::kLight);
+      add(Item::CleanSmart, cleanup::kSmart);
       add(Item::Back, 0);
       break;
     case View::Confirm:
@@ -166,6 +183,14 @@ Menu::Action Menu::select(uint32_t now) {
       show(View::Closed);  // the status screen shows how to talk
       return {Action::Type::ChooseMode,
               static_cast<uint8_t>(chosen.item == Item::Dictation ? 1 : 0)};
+    case Item::Cleanup:
+      show(View::Cleanup);
+      break;
+    case Item::CleanOff:
+    case Item::CleanLight:
+    case Item::CleanSmart:
+      show(View::Closed);  // the status screen shows the level
+      return {Action::Type::ChooseCleanup, chosen.slot};
     case Item::Exit:
       show(View::Closed);
       break;
@@ -227,6 +252,9 @@ Menu::Action Menu::back(uint32_t now) {
       break;
     case View::Mode:
       show(View::List, Item::Mode);
+      break;
+    case View::Cleanup:
+      show(View::List, Item::Cleanup);
       break;
     case View::Forget:
       show(View::Bluetooth, Item::Forget);

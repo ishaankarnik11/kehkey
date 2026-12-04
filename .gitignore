@@ -1,5 +1,7 @@
 # Secrets and per-computer settings
 .env
+# Private phrases and addresses for the text refiner
+server/dictionary.json
 firmware/include/secrets.h
 
 # Python (a virtual environment cannot be copied between computers)
@@ -32,3 +34,6 @@ wiring_images/
 .claude/settings.local.json
 .DS_Store
 Thumbs.db
+
+# Downloaded speech engines and their models
+engines/

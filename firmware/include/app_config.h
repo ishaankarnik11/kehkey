@@ -9,7 +9,7 @@
 // Which microphone is wired: 0 for the analog MAX4466, 1 for the digital
 // INMP441 (I2S). Their pins are in board_pins.h.
 #ifndef MIC_IS_DIGITAL
-#define MIC_IS_DIGITAL 0
+#define MIC_IS_DIGITAL 1
 #endif
 
 namespace config {
@@ -28,6 +28,13 @@ constexpr uint32_t kMaxKeyGapMs = 20;
 // Extra pause after each space. Apps that check spelling at the end of a word
 // can drop the keys that follow immediately. 0 turns it off.
 constexpr uint32_t kPauseAfterSpaceMs = 50;
+
+// Dictation only: let the server send new lines (for lists). They are typed as
+// Shift+Enter, which starts a new line without sending a chat message. Plain
+// Enter (false below) can send a message or run a command. In a terminal even
+// Shift+Enter may run the line.
+constexpr bool kTypeNewLines = true;
+constexpr bool kNewLineWithShift = true;
 
 // Status display (SSD1306-compatible OLED). The firmware runs without one.
 constexpr bool kDisplayEnabled = true;

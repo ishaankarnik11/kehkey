@@ -19,6 +19,8 @@
 #include "output/BleKeyboardOutput.h"
 #include "output/TypingQueue.h"
 #include "secrets_config.h"
+#include "stt/Cleanup.h"
+#include "stt/CleanupStore.h"
 #include "stt/CostMeter.h"
 #include "stt/ServiceList.h"
 #include "stt/ServiceStore.h"
@@ -114,6 +116,11 @@ void apply(const Menu::Action &action) {
       mode_store::saveDictation(streamMode.dictation());
       LOGF("mode", "chose %s", streamMode.dictation() ? "dictation" : "hold to talk");
       break;
+    case Menu::Action::Type::ChooseCleanup:
+      cleanup_store::save(action.slot);
+      sttStream.useCleanup(cleanup::id(action.slot));
+      LOGF("cleanup", "chose %s", cleanup::id(action.slot));
+      break;
     case Menu::Action::Type::ChooseService:
       if (action.slot >= services.count()) break;
       services.choose(services.at(action.slot).id);
@@ -181,6 +188,10 @@ void setup() {
   useChosenService();
   LOGF("service", "chosen: %s",
        services.chosenId()[0] != '\0' ? services.chosenId() : "the server's default");
+
+  sttStream.useCleanup(cleanup::id(cleanup_store::load()));
+  LOGF("cleanup", "chosen: %s",
+       sttStream.cleanup().length() ? sttStream.cleanup().c_str() : "the server's default");
 
   button.begin();
   menuButton.begin();

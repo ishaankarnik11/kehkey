@@ -2,6 +2,8 @@
 
     python -m app                       start the server
     python -m app --provider sarvam     start it with another speech-to-text
+    python -m app --refine light        also clean up dictated text
+    python -m app --refine light --refine-model S1-mini      with another model
     python -m app init                  create .env with a random token
 """
 
@@ -15,6 +17,7 @@ import uvicorn
 from .config import PLACEHOLDER_TOKEN, SERVER_DIR, get_settings
 from .machine import format_banner
 from .main import create_app
+from .refine import LEVELS
 from .stt.factory import PROVIDERS
 
 
@@ -32,10 +35,10 @@ def init_env() -> int:
     return 0
 
 
-def serve(host: str | None, port: int | None, provider: str | None) -> int:
+def serve(host: str | None, port: int | None, **overrides: str | None) -> int:
     settings = get_settings()
-    if provider:
-        settings = settings.model_copy(update={"stt_provider": provider})
+    settings = settings.model_copy(
+        update={name: value for name, value in overrides.items() if value})
     host = host or settings.host
     port = port or settings.port
     try:
@@ -52,6 +55,12 @@ def serve(host: str | None, port: int | None, provider: str | None) -> int:
     print(f"STT     : {app.state.providers.default.info()}")
     offered = ", ".join(p.name for p in app.state.providers.offered())
     print(f"Choices : {offered}")
+    refiners = app.state.refiners
+    print(f"Cleanup : {', '.join(refiners.levels())} (dictation only); until the device "
+          f"chooses, {refiners.default.level}")
+    for refiner in refiners.offered():
+        if refiner.level != "off":
+            print(f"          {refiner.describe()}")
     print(f"URL     : http://{shown_host}:{port}")
     if host == "0.0.0.0":
         print("The device must use this LAN IP and port in firmware/include/secrets.h")
@@ -67,6 +76,8 @@ def main() -> int:
     parser.add_argument("--host", help="override APP_HOST")
     parser.add_argument("--port", type=int, help="override APP_PORT")
     parser.add_argument("--provider", choices=sorted(PROVIDERS), help="override APP_STT_PROVIDER")
+    parser.add_argument("--refine", choices=LEVELS, help="override APP_REFINE_LEVEL")
+    parser.add_argument("--refine-model", help="override APP_REFINE_MODEL, e.g. S1-mini")
     args = parser.parse_args()
 
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -75,7 +86,8 @@ def main() -> int:
 
     if args.command == "init":
         return init_env()
-    return serve(args.host, args.port, args.provider)
+    return serve(args.host, args.port, stt_provider=args.provider,
+                 refine_level=args.refine, refine_model=args.refine_model)
 
 
 if __name__ == "__main__":

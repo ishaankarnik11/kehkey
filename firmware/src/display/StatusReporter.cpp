@@ -2,6 +2,8 @@
 
 #include <WiFi.h>
 
+#include "stt/Cleanup.h"
+
 String StatusReporter::serverName() const {
   if (stream_.unreachable()) return "";
   return stream_.serverName().length() ? stream_.serverName() : client_.serverName();
@@ -47,6 +49,9 @@ void StatusReporter::update() {
     case Menu::View::Mode:
       showLines("MODE", "* = in use");
       return;
+    case Menu::View::Cleanup:
+      showLines("CLEANUP", mode_.dictation() ? "* = in use" : "dictation only");
+      return;
     case Menu::View::Service:
       showLines("SERVICE", loadingServices_       ? "asking server..."
                            : services_.count() == 0 ? "no server list"
@@ -66,6 +71,13 @@ void StatusReporter::update() {
       screen_.show(status());
       return;
   }
+}
+
+// The chosen cleanup level, else the one the server uses, else "".
+String StatusReporter::cleanupInUse() const {
+  if (stream_.cleanup().length() > 0) return stream_.cleanup();
+  if (stream_.serverCleanup().length() > 0) return stream_.serverCleanup();
+  return client_.cleanupDefault();
 }
 
 String StatusReporter::deviceName(uint8_t slot) const {
@@ -90,6 +102,10 @@ void StatusReporter::showLines(const char *title, const char *hint) {
     if ((dictation || entry.item == Menu::Item::HoldToTalk) && dictation == mode_.dictation()) {
       label += " *";
     }
+    const bool level = entry.item == Menu::Item::CleanOff ||
+                       entry.item == Menu::Item::CleanLight ||
+                       entry.item == Menu::Item::CleanSmart;
+    if (level && cleanupInUse() == cleanup::id(entry.slot)) label += " *";
     if (entry.item == Menu::Item::Host) {
       label = deviceName(entry.slot);
       if (label.length() > 12) label.remove(12);
@@ -164,10 +180,15 @@ DeviceStatus StatusReporter::status() const {
     status.message = "service missing";
   } else if (stream_.modeRefused()) {
     status.message = "restart server";
+  } else if (stream_.cleanupRefused()) {
+    status.message = "cleanup missing";
   } else if (mode_.problem()[0] != '\0') {
     status.message = mode_.problem();
   } else if (mode_.activity() == StreamMode::Activity::Idle) {
-    status.message = mode_.dictation() ? "press to dictate" : "hold to talk";
+    const String level = cleanupInUse();
+    status.message = !mode_.dictation()  ? String("hold to talk")
+                     : level.length() == 0 ? String("press to dictate")
+                                           : "dictate: " + level;
   } else if (mode_.dictation() && mode_.activity() == StreamMode::Activity::Listening) {
     const uint32_t seconds = mode_.recordingSeconds();
     status.message = String("press: stop ") + (seconds / 60) + ":" +

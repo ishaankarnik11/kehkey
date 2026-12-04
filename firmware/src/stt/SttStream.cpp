@@ -2,6 +2,7 @@
 
 #include <ArduinoJson.h>
 
+#include "app_config.h"
 #include "diag/Log.h"
 
 namespace {
@@ -45,11 +46,15 @@ bool SttStream::open() {
   socket_.setExtraHeaders(authorization.c_str());
 
   state_ = State::Connecting;
-  serviceRefused_ = modeRefused_ = false;
+  serviceRefused_ = modeRefused_ = cleanupRefused_ = false;
   waitingSince_ = millis();
   String path(kStreamPath);
   if (service_.length() > 0) path += "?provider=" + service_;
-  if (dictation_) path += String(service_.length() > 0 ? "&" : "?") + "mode=dictation";
+  if (dictation_) {
+    path += String(service_.length() > 0 ? "&" : "?") + "mode=dictation";
+    if (config::kTypeNewLines) path += "&newlines=1";
+    if (cleanup_.length() > 0) path += "&refine=" + cleanup_;
+  }
   socket_.begin(host.c_str(), port, path.c_str(), "");
   return true;
 }
@@ -144,6 +149,18 @@ void SttStream::onMessage(const uint8_t *payload, size_t length) {
       LOGF("stream", "ERROR: the server does not offer dictation. Restart the server");
       return;
     }
+    if (dictation_) {
+      serverCleanup_ = message["refine"] | "";
+      // An older server would ignore the choice.
+      if (cleanup_.length() > 0 && cleanup_ != serverCleanup_) {
+        modeRefused_ = true;
+        unreachable_ = false;
+        state_ = State::Failed;
+        LOGF("stream", "ERROR: the server ignored the cleanup level. Restart the server");
+        return;
+      }
+      LOGF("stream", "cleanup: %s", serverCleanup_.length() ? serverCleanup_.c_str() : "unknown");
+    }
     state_ = State::Ready;
     unreachable_ = false;
     serverName_ = message["machine"] | "?";
@@ -166,6 +183,12 @@ void SttStream::onMessage(const uint8_t *payload, size_t length) {
       serviceRefused_ = true;
       unreachable_ = false;
       state_ = State::Failed;  // the server answered, so it is not unreachable
+      return;
+    }
+    if (strcmp(message["code"] | "", "unknown_refine") == 0) {
+      cleanupRefused_ = true;
+      unreachable_ = false;
+      state_ = State::Failed;
       return;
     }
     fail("the server reported an error");

@@ -56,7 +56,22 @@ the whole text at the end instead of phrase by phrase: nothing but `usage`
 messages arrives until the client sends `stop` (or something fails), then one or
 more `transcript` messages, each about `APP_DICTATION_PIECE_CHARS` long, which
 join with single spaces. On a failure the text so far is sent before the `error`.
-`ready` repeats the `mode`; an unknown one gets `unknown_mode`.
+`ready` repeats the `mode`; an unknown one gets `unknown_mode`. Dictation audio
+is transcribed in stretches of up to `APP_DICTATION_STRETCH_MS`, not cut at each
+pause.
+
+A dictation may also ask for a cleanup level with `refine=off|light|smart`
+(without it, the server's default). `/info` lists them as
+`"refine": {"default": "off", "choices": ["off", "light", "smart"]}`, `ready`
+repeats the one in use as `refine` (`off` for live mode), and one not offered
+gets `unknown_refine`.
+With `APP_REFINE_LEVEL` other than `off`, the dictated text is cleaned up before
+those messages are sent, which can add up to `APP_REFINE_TIMEOUT_S` (`smart`:
+`APP_REFINE_SMART_TIMEOUT_S`) after `stop`. The messages and their format are the same.
+
+A device that can start a new line adds `newlines=1` (dictation only). The text
+may then contain `\n`, for lists and paragraphs, which it should type as
+Shift+Enter. Without it, text never contains a line break.
 
 1. Server: `{"type": "ready", "sample_rate": 16000, "channels": 1, "format": "pcm_s16le", "machine": "...", "provider": "sarvam", "service": "Sarvam", "currency": "INR", "mode": "live"}`
 2. Client (optional): `{"type": "start", "sample_rate": 16000, "channels": 1, "format": "pcm_s16le"}`

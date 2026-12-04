@@ -28,6 +28,6 @@ constexpr uint8_t kMicOut = 34;
 // See docs/wiring-inmp441.png.
 constexpr uint8_t kMicSck = 26;
 constexpr uint8_t kMicWs = 25;
-constexpr uint8_t kMicSd = 33;  // has a pull-down resistor, which the data line needs
+constexpr uint8_t kMicSd = 34;  // was 33 (no data seen there, 2026-12-05); input only, no pull resistor
 
 }  // namespace pins

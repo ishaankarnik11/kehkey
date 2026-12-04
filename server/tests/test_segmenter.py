@@ -88,3 +88,28 @@ def test_forced_split_prefers_the_quiet_frame():
     segmenter = SpeechSegmenter(lambda _: next(probabilities), max_segment_ms=62 * FRAME_MS)
     (segment,) = segmenter.feed(SPEECH * 71)
     assert len(segment.pcm) == 51 * FRAME_BYTES
+
+
+def test_long_stretches_keep_everything_and_ignore_pauses():
+    segmenter = make(keep_all=True, max_segment_ms=3000)
+    # Speech, a long pause, more speech: one stretch, nothing dropped.
+    audio = SILENCE * 5 + SPEECH * 20 + SILENCE * 30 + SPEECH * 10
+    assert segmenter.feed(audio) == []
+    (segment,) = segmenter.flush()
+    assert segment.pcm == audio and segment.start_ms == 0
+
+
+def test_long_stretches_are_cut_at_a_pause_without_losing_audio():
+    limit = 6000 // FRAME_MS
+    segmenter = make(keep_all=True, max_segment_ms=6000)
+    audio = SPEECH * (limit - 60) + SILENCE * 20 + SPEECH * 150
+    found = segmenter.feed(audio) + segmenter.flush()
+    assert len(found) == 2
+    assert b"".join(segment.pcm for segment in found) == audio
+    # The cut falls in the pause, though it is well before the limit.
+    assert found[0].pcm.endswith(SILENCE)
+
+
+def test_long_stretches_of_silence_alone_give_nothing():
+    segmenter = make(keep_all=True, max_segment_ms=3000)
+    assert segmenter.feed(SILENCE * 300) + segmenter.flush() == []

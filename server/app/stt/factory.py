@@ -13,6 +13,12 @@ def _whisper_local(settings: Settings) -> STTProvider:
     return WhisperLocalProvider(settings)
 
 
+def _whisper_gpu(settings: Settings) -> STTProvider:
+    from .whisper_gpu import WhisperGpuProvider
+
+    return WhisperGpuProvider(settings)
+
+
 def _sarvam(settings: Settings) -> STTProvider:
     from .sarvam import SarvamProvider
 
@@ -27,6 +33,7 @@ def _elevenlabs(settings: Settings) -> STTProvider:
 
 PROVIDERS: dict[str, Callable[[Settings], STTProvider]] = {
     "whisper_local": _whisper_local,
+    "whisper_gpu": _whisper_gpu,
     "sarvam": _sarvam,
     "elevenlabs": _elevenlabs,
 }

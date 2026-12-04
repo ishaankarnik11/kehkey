@@ -68,9 +68,15 @@ class STTProvider(ABC):
         """Transcribe a complete audio file (MP3, WAV, ...)."""
 
     @abstractmethod
-    def transcribe_stream(self, audio: AsyncIterator[bytes]) -> AsyncIterator[Segment]:
+    def transcribe_stream(
+        self, audio: AsyncIterator[bytes], stretch_ms: int | None = None
+    ) -> AsyncIterator[Segment]:
         """Yield final phrase transcripts while audio arrives.
 
         `audio` yields PCM chunks in the format above, of any size. It ending
         means the speaker released the button: flush what is left.
+
+        Normally text is wanted quickly, so audio is cut at pauses. With
+        `stretch_ms` it may wait: cut only when a stretch is that long, which
+        transcribes more accurately.
         """

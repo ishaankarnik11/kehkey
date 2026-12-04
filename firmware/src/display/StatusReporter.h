@@ -45,6 +45,7 @@ class StatusReporter {
   void showPairing();
   void showNotice();
   String deviceName(uint8_t slot) const;
+  String cleanupInUse() const;
   DeviceStatus status() const;
   String serverName() const;
   const char *headline(bool serverKnown) const;
